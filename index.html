@@ -29,7 +29,6 @@
             <button type="button" id="tab-register" class="tab-btn" onclick="switchTab('register')">建立帳號</button>
         </div>
 
-        <!-- 登入表單 -->
         <form id="login-form">
             <div class="form-group">
                 <label for="user_id">帳號（教職員編號 / 學號）</label>
@@ -42,7 +41,6 @@
             <button type="submit" id="login-btn" class="submit-btn">登入系統</button>
         </form>
 
-        <!-- 建立帳號表單（僅開放學生與老師，無法註冊 admin） -->
         <form id="register-form" style="display: none;">
             <div class="form-group">
                 <label for="reg_role">身分</label>
@@ -72,6 +70,40 @@
     <script>
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
         const IDLE_LIMIT_MS = 120000;
+
+        async function fetchWithRetry(url, retries = 2, timeoutMs = 12000) {
+            for (let attempt = 0; attempt <= retries; attempt++) {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+                try {
+                    const sep = url.includes("?") ? "&" : "?";
+                    const uniqueKey = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${attempt}`;
+                    const finalUrl = `${url}${sep}_r=${uniqueKey}`;
+
+                    const response = await fetch(finalUrl, {
+                        method: "GET",
+                        redirect: "follow",
+                        signal: controller.signal
+                    });
+                    clearTimeout(timer);
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP 狀態異常 (${response.status})`);
+                    }
+                    return await response.json();
+                } catch (err) {
+                    clearTimeout(timer);
+                    if (attempt === retries) {
+                        if (err.name === "AbortError") {
+                            throw new Error("伺服器回應逾時，請確認網路訊號後重試。");
+                        }
+                        throw err;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 800));
+                }
+            }
+        }
 
         if (window.location.search.includes("timeout=1")) {
             const msg = document.getElementById("msg");
@@ -111,7 +143,6 @@
             }
         }
 
-        // 處理登入（使用純淨 GET 避免 CORS 錯誤，並加上 _r 唯一識別碼避免連續登入吃到舊連線佇列）
         document.getElementById("login-form").addEventListener("submit", function(e) {
             e.preventDefault();
             const userId = document.getElementById("user_id").value.trim();
@@ -124,11 +155,9 @@
             msg.style.color = "#0056b3";
             msg.innerText = "正在連線驗證帳號...";
 
-            const uniqueKey = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const url = `${API_URL}?action=login&user_id=${encodeURIComponent(userId)}&password=${encodeURIComponent(password)}&_r=${uniqueKey}`;
+            const url = `${API_URL}?action=login&user_id=${encodeURIComponent(userId)}&password=${encodeURIComponent(password)}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithRetry(url)
                 .then(data => {
                     if (data.status === "success") {
                         localStorage.setItem("eq_user", JSON.stringify(data.user));
@@ -147,13 +176,12 @@
                 })
                 .catch(err => {
                     msg.style.color = "red";
-                    msg.innerText = "連線失敗，請檢查網路或 GAS 部署狀態。";
+                    msg.innerText = `連線失敗：${err.message || "請檢查網路或 GAS 部署狀態。"}`;
                     btn.disabled = false;
                     btn.innerText = "登入系統";
                 });
         });
 
-        // 處理建立帳號
         document.getElementById("register-form").addEventListener("submit", function(e) {
             e.preventDefault();
             const role = document.getElementById("reg_role").value;
@@ -174,11 +202,9 @@
             msg.style.color = "#0056b3";
             msg.innerText = "正在同步資料至系統...";
 
-            const uniqueKey = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-            const url = `${API_URL}?action=register&user_id=${encodeURIComponent(userId)}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}&password=${encodeURIComponent(password)}&_r=${uniqueKey}`;
+            const url = `${API_URL}?action=register&user_id=${encodeURIComponent(userId)}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}&password=${encodeURIComponent(password)}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithRetry(url, 1)
                 .then(data => {
                     btn.disabled = false;
                     btn.innerText = "建立帳號";
@@ -198,7 +224,7 @@
                     btn.disabled = false;
                     btn.innerText = "建立帳號";
                     msg.style.color = "red";
-                    msg.innerText = "建立失敗，請檢查網路或 GAS 部署狀態。";
+                    msg.innerText = `建立失敗：${err.message || "請檢查網路或 GAS 部署狀態。"}`;
                 });
         });
     </script>
