@@ -8,8 +8,10 @@
     <style>
         body { font-family: sans-serif; text-align: center; padding: 15px; background-color: #f8f9fa; margin: 0; }
         .container { max-width: 480px; margin: 0 auto; }
-        .top-bar { display: flex; justify-content: space-between; align-items: center; background: white; padding: 10px 15px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 12px; font-size: 14px; }
-        .logout-btn { background: #6c757d; color: white; border: none; padding: 6px 12px; border-radius: 5px; cursor: pointer; font-size: 13px; }
+        .top-bar { display: flex; justify-content: space-between; align-items: center; background: white; padding: 10px 15px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 12px; font-size: 14px; gap: 8px; }
+        .user-meta { text-align: left; line-height: 1.4; }
+        .countdown-text { display: block; font-size: 12px; color: #d97706; font-weight: bold; }
+        .logout-btn { background: #6c757d; color: white; border: none; padding: 6px 12px; border-radius: 5px; cursor: pointer; font-size: 13px; white-space: nowrap; }
         .list-btn { width: 100%; padding: 12px; background-color: #343a40; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; margin-bottom: 15px; }
         .mode-group { display: flex; gap: 10px; margin-bottom: 15px; }
         .mode-btn { flex: 1; padding: 16px 12px; font-size: 16px; font-weight: bold; border: 2px solid #dee2e6; border-radius: 8px; background: white; color: #333; cursor: pointer; transition: all 0.15s; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
@@ -26,7 +28,10 @@
 <body>
     <div class="container">
         <div class="top-bar">
-            <span id="user-info">載入中...</span>
+            <div class="user-meta">
+                <div id="user-info">載入中...</div>
+                <span id="countdown-display" class="countdown-text">120 秒後自動登出</span>
+            </div>
             <button class="logout-btn" onclick="logout(false)">登出</button>
         </div>
 
@@ -50,8 +55,8 @@
     </div>
 
     <script>
-        const API_URL = "https://script.google.com/macros/s/AKfycbwld9ZFCvrhPCx3sk1Jfl0h_j0g11USfSoXU0FH5oCHgn9ozAlKvbkj3UCc4ZDL-Zuj/exec";
-        const IDLE_LIMIT_MS = 60000; // 閒置上限 60 秒
+        const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
+        const IDLE_LIMIT_MS = 120000; // 閒置上限 120 秒
 
         // 檢查登入狀態
         const userStr = localStorage.getItem("eq_user");
@@ -59,7 +64,9 @@
             window.location.href = "index.html";
         }
         const currentUser = JSON.parse(userStr);
-        const roleLabel = currentUser.role === "teacher" ? "老師" : "學生";
+        let roleLabel = "學生";
+        if (currentUser.role === "admin") roleLabel = "管理員";
+        else if (currentUser.role === "teacher") roleLabel = "老師";
         document.getElementById("user-info").innerText = `${currentUser.name} (${roleLabel} / ${currentUser.user_id})`;
 
         function logout(isTimeout) {
@@ -68,12 +75,23 @@
             window.location.href = isTimeout ? "index.html?timeout=1" : "index.html";
         }
 
-        // --- 閒置 60 秒自動登出機制 ---
-        function resetIdleTimer() {
-            localStorage.setItem("eq_last_active", String(Date.now()));
+        // --- 閒置 120 秒自動登出與即時倒數機制 ---
+        function updateCountdownDisplay() {
+            const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
+            const remainMs = IDLE_LIMIT_MS - (Date.now() - last);
+            if (remainMs <= 0) {
+                logout(true);
+                return;
+            }
+            const remainSec = Math.ceil(remainMs / 1000);
+            document.getElementById("countdown-display").innerText = `${remainSec} 秒後自動登出`;
         }
 
-        // 剛進入頁面先檢查一次是否已經超時
+        function resetIdleTimer() {
+            localStorage.setItem("eq_last_active", String(Date.now()));
+            updateCountdownDisplay();
+        }
+
         const initLastActive = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
         if (initLastActive && (Date.now() - initLastActive > IDLE_LIMIT_MS)) {
             logout(true);
@@ -85,12 +103,7 @@
             document.addEventListener(evt, resetIdleTimer, { passive: true });
         });
 
-        setInterval(() => {
-            const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
-            if (Date.now() - last > IDLE_LIMIT_MS) {
-                logout(true);
-            }
-        }, 1000);
+        setInterval(updateCountdownDisplay, 1000);
 
         // --- 掃描器邏輯 ---
         let currentMode = null;
