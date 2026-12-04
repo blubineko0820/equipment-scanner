@@ -73,6 +73,20 @@
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
         const IDLE_LIMIT_MS = 120000; // 閒置上限 120 秒
 
+        function resetFormState() {
+            const loginBtn = document.getElementById("login-btn");
+            const regBtn = document.getElementById("reg-btn");
+            loginBtn.disabled = false;
+            loginBtn.innerText = "登入系統";
+            regBtn.disabled = false;
+            regBtn.innerText = "建立帳號";
+        }
+
+        // 防止瀏覽器從快取還原頁面時按鈕仍鎖死
+        window.addEventListener("pageshow", function() {
+            resetFormState();
+        });
+
         // 檢查是否為閒置自動登出跳轉過來
         if (window.location.search.includes("timeout=1")) {
             const msg = document.getElementById("msg");
@@ -85,7 +99,7 @@
         const existingUser = localStorage.getItem("eq_user");
         const lastActive = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
         if (existingUser && (Date.now() - lastActive < IDLE_LIMIT_MS)) {
-            window.location.href = "scan.html";
+            window.location.replace("scan.html");
         } else {
             localStorage.removeItem("eq_user");
             localStorage.removeItem("eq_last_active");
@@ -99,6 +113,7 @@
             const msg = document.getElementById("msg");
 
             msg.innerText = "";
+            resetFormState();
 
             if (tab === "login") {
                 loginForm.style.display = "block";
@@ -111,6 +126,18 @@
                 tabLogin.className = "tab-btn";
                 tabReg.className = "tab-btn active";
             }
+        }
+
+        // 帶有逾時與防快取的請求函式
+        function fetchWithTimeout(url, timeoutMs = 15000) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            return fetch(url, {
+                method: "GET",
+                cache: "no-store",
+                redirect: "follow",
+                signal: controller.signal
+            }).finally(() => clearTimeout(timer));
         }
 
         // 處理登入
@@ -126,19 +153,21 @@
             msg.style.color = "#0056b3";
             msg.innerText = "正在連線驗證帳號...";
 
-            const url = `${API_URL}?action=login&user_id=${encodeURIComponent(userId)}&password=${encodeURIComponent(password)}`;
+            // 加上 _t 時間戳記避免登出後再次登入吃到舊連線快取
+            const url = `${API_URL}?action=login&user_id=${encodeURIComponent(userId)}&password=${encodeURIComponent(password)}&_t=${Date.now()}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithTimeout(url, 15000)
+                .then(res => {
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    return res.json();
+                })
                 .then(data => {
                     if (data.status === "success") {
                         localStorage.setItem("eq_user", JSON.stringify(data.user));
                         localStorage.setItem("eq_last_active", String(Date.now()));
                         msg.style.color = "green";
                         msg.innerText = `歡迎，${data.user.name}！正在進入掃描器...`;
-                        setTimeout(() => {
-                            window.location.href = "scan.html";
-                        }, 500);
+                        window.location.replace("scan.html");
                     } else {
                         msg.style.color = "red";
                         msg.innerText = data.message;
@@ -148,7 +177,9 @@
                 })
                 .catch(err => {
                     msg.style.color = "red";
-                    msg.innerText = "連線失敗，請檢查網路或 GAS 部署狀態。";
+                    msg.innerText = err.name === "AbortError"
+                        ? "連線逾時，請再按一次「登入系統」。"
+                        : "連線失敗，請檢查網路後再試一次。";
                     btn.disabled = false;
                     btn.innerText = "登入系統";
                 });
@@ -175,10 +206,13 @@
             msg.style.color = "#0056b3";
             msg.innerText = "正在同步資料至系統...";
 
-            const url = `${API_URL}?action=register&user_id=${encodeURIComponent(userId)}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}&password=${encodeURIComponent(password)}`;
+            const url = `${API_URL}?action=register&user_id=${encodeURIComponent(userId)}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}&password=${encodeURIComponent(password)}&_t=${Date.now()}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithTimeout(url, 15000)
+                .then(res => {
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    return res.json();
+                })
                 .then(data => {
                     btn.disabled = false;
                     btn.innerText = "建立帳號";
@@ -198,7 +232,9 @@
                     btn.disabled = false;
                     btn.innerText = "建立帳號";
                     msg.style.color = "red";
-                    msg.innerText = "建立失敗，請檢查網路或 GAS 部署狀態。";
+                    msg.innerText = err.name === "AbortError"
+                        ? "連線逾時，請再按一次「建立帳號」。"
+                        : "建立失敗，請檢查網路後再試一次。";
                 });
         });
     </script>
