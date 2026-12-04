@@ -111,6 +111,32 @@
             }
         }
 
+        // 當 echo 轉址連線卡在 (pending) 超過 5 秒時，自動切斷並重發請求
+        function fetchWithAutoRetry(url, maxRetries = 2, timeoutMs = 5000) {
+            let attempt = 0;
+
+            function tryFetch() {
+                attempt++;
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+                return fetch(url, { signal: controller.signal })
+                    .then(res => {
+                        clearTimeout(timer);
+                        return res.json();
+                    })
+                    .catch(err => {
+                        clearTimeout(timer);
+                        if (attempt <= maxRetries) {
+                            return tryFetch();
+                        }
+                        throw err;
+                    });
+            }
+
+            return tryFetch();
+        }
+
         // 處理登入
         document.getElementById("login-form").addEventListener("submit", function(e) {
             e.preventDefault();
@@ -126,8 +152,7 @@
 
             const url = `${API_URL}?action=login&user_id=${encodeURIComponent(userId)}&password=${encodeURIComponent(password)}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithAutoRetry(url, 2, 5000)
                 .then(data => {
                     if (data.status === "success") {
                         localStorage.setItem("eq_user", JSON.stringify(data.user));
@@ -146,7 +171,7 @@
                 })
                 .catch(err => {
                     msg.style.color = "red";
-                    msg.innerText = "連線失敗，請檢查網路或 GAS 部署狀態。";
+                    msg.innerText = "連線失敗，請檢查網路後再試一次。";
                     btn.disabled = false;
                     btn.innerText = "登入系統";
                 });
@@ -175,8 +200,7 @@
 
             const url = `${API_URL}?action=register&user_id=${encodeURIComponent(userId)}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}&password=${encodeURIComponent(password)}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithAutoRetry(url, 2, 5000)
                 .then(data => {
                     btn.disabled = false;
                     btn.innerText = "建立帳號";
@@ -196,7 +220,7 @@
                     btn.disabled = false;
                     btn.innerText = "建立帳號";
                     msg.style.color = "red";
-                    msg.innerText = "建立失敗，請檢查網路或 GAS 部署狀態。";
+                    msg.innerText = "建立失敗，請檢查網路後再試一次。";
                 });
         });
     </script>
