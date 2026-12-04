@@ -111,16 +111,7 @@
             }
         }
 
-        // 改用 POST 送出表單資料（Simple Request 不會觸發預檢，且瀏覽器絕不快取重複請求）
-        function postToGas(paramsObj) {
-            const body = new URLSearchParams(paramsObj);
-            return fetch(API_URL, {
-                method: "POST",
-                body: body
-            }).then(res => res.json());
-        }
-
-        // 處理登入
+        // 處理登入（使用純淨 GET 避免 CORS 錯誤，並加上 _r 唯一識別碼避免連續登入吃到舊連線佇列）
         document.getElementById("login-form").addEventListener("submit", function(e) {
             e.preventDefault();
             const userId = document.getElementById("user_id").value.trim();
@@ -133,33 +124,33 @@
             msg.style.color = "#0056b3";
             msg.innerText = "正在連線驗證帳號...";
 
-            postToGas({
-                action: "login",
-                user_id: userId,
-                password: password
-            })
-            .then(data => {
-                if (data.status === "success") {
-                    localStorage.setItem("eq_user", JSON.stringify(data.user));
-                    localStorage.setItem("eq_last_active", String(Date.now()));
-                    msg.style.color = "green";
-                    msg.innerText = `歡迎，${data.user.name}！正在進入掃描器...`;
-                    setTimeout(() => {
-                        window.location.href = "scan.html";
-                    }, 300);
-                } else {
+            const uniqueKey = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            const url = `${API_URL}?action=login&user_id=${encodeURIComponent(userId)}&password=${encodeURIComponent(password)}&_r=${uniqueKey}`;
+
+            fetch(url)
+                .then(res => res.json())
+                .then(data => {
+                    if (data.status === "success") {
+                        localStorage.setItem("eq_user", JSON.stringify(data.user));
+                        localStorage.setItem("eq_last_active", String(Date.now()));
+                        msg.style.color = "green";
+                        msg.innerText = `歡迎，${data.user.name}！正在進入掃描器...`;
+                        setTimeout(() => {
+                            window.location.href = "scan.html";
+                        }, 300);
+                    } else {
+                        msg.style.color = "red";
+                        msg.innerText = data.message;
+                        btn.disabled = false;
+                        btn.innerText = "登入系統";
+                    }
+                })
+                .catch(err => {
                     msg.style.color = "red";
-                    msg.innerText = data.message;
+                    msg.innerText = "連線失敗，請檢查網路或 GAS 部署狀態。";
                     btn.disabled = false;
                     btn.innerText = "登入系統";
-                }
-            })
-            .catch(err => {
-                msg.style.color = "red";
-                msg.innerText = "連線失敗，請檢查網路或 GAS 部署狀態。";
-                btn.disabled = false;
-                btn.innerText = "登入系統";
-            });
+                });
         });
 
         // 處理建立帳號
@@ -183,34 +174,32 @@
             msg.style.color = "#0056b3";
             msg.innerText = "正在同步資料至系統...";
 
-            postToGas({
-                action: "register",
-                user_id: userId,
-                name: name,
-                role: role,
-                password: password
-            })
-            .then(data => {
-                btn.disabled = false;
-                btn.innerText = "建立帳號";
+            const uniqueKey = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            const url = `${API_URL}?action=register&user_id=${encodeURIComponent(userId)}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}&password=${encodeURIComponent(password)}&_r=${uniqueKey}`;
 
-                if (data.status === "success") {
-                    document.getElementById("register-form").reset();
-                    switchTab("login");
-                    document.getElementById("user_id").value = userId;
-                    msg.style.color = "green";
-                    msg.innerText = data.message;
-                } else {
+            fetch(url)
+                .then(res => res.json())
+                .then(data => {
+                    btn.disabled = false;
+                    btn.innerText = "建立帳號";
+
+                    if (data.status === "success") {
+                        document.getElementById("register-form").reset();
+                        switchTab("login");
+                        document.getElementById("user_id").value = userId;
+                        msg.style.color = "green";
+                        msg.innerText = data.message;
+                    } else {
+                        msg.style.color = "red";
+                        msg.innerText = data.message;
+                    }
+                })
+                .catch(err => {
+                    btn.disabled = false;
+                    btn.innerText = "建立帳號";
                     msg.style.color = "red";
-                    msg.innerText = data.message;
-                }
-            })
-            .catch(err => {
-                btn.disabled = false;
-                btn.innerText = "建立帳號";
-                msg.style.color = "red";
-                msg.innerText = "建立失敗，請檢查網路或 GAS 部署狀態。";
-            });
+                    msg.innerText = "建立失敗，請檢查網路或 GAS 部署狀態。";
+                });
         });
     </script>
 </body>
