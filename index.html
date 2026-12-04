@@ -42,7 +42,7 @@
             <button type="submit" id="login-btn" class="submit-btn">登入系統</button>
         </form>
 
-        <!-- 建立帳號表單 -->
+        <!-- 建立帳號表單（僅開放學生與老師，無法註冊 admin） -->
         <form id="register-form" style="display: none;">
             <div class="form-group">
                 <label for="reg_role">身分</label>
@@ -70,21 +70,21 @@
     </div>
 
     <script>
-        const API_URL = "https://script.google.com/macros/s/AKfycbwld9ZFCvrhPCx3sk1Jfl0h_j0g11USfSoXU0FH5oCHgn9ozAlKvbkj3UCc4ZDL-Zuj/exec";
+        const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
+        const IDLE_LIMIT_MS = 120000; // 閒置上限 120 秒
 
         // 檢查是否為閒置自動登出跳轉過來
         if (window.location.search.includes("timeout=1")) {
             const msg = document.getElementById("msg");
             msg.style.color = "#d97706";
-            msg.innerText = "閒置超過 60 秒未操作，系統已自動登出。";
-            // 清除網址上的 timeout 參數
+            msg.innerText = "閒置超過 120 秒未操作，系統已自動登出。";
             window.history.replaceState({}, document.title, window.location.pathname);
         }
 
         // 若已經登入過且未超時，直接前往 scan.html
         const existingUser = localStorage.getItem("eq_user");
         const lastActive = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
-        if (existingUser && (Date.now() - lastActive < 60000)) {
+        if (existingUser && (Date.now() - lastActive < IDLE_LIMIT_MS)) {
             window.location.href = "scan.html";
         } else {
             localStorage.removeItem("eq_user");
@@ -163,6 +163,12 @@
             const password = document.getElementById("reg_password").value.trim();
             const btn = document.getElementById("reg-btn");
             const msg = document.getElementById("msg");
+
+            if (role !== "student" && role !== "teacher") {
+                msg.style.color = "red";
+                msg.innerText = "身分選擇不正確。";
+                return;
+            }
 
             btn.disabled = true;
             btn.innerText = "建立中...";
