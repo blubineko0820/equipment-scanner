@@ -56,6 +56,40 @@
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
         const IDLE_LIMIT_MS = 120000;
 
+        async function fetchWithRetry(url, retries = 1, timeoutMs = 15000) {
+            for (let attempt = 0; attempt <= retries; attempt++) {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+                try {
+                    const sep = url.includes("?") ? "&" : "?";
+                    const uniqueKey = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${attempt}`;
+                    const finalUrl = `${url}${sep}_r=${uniqueKey}`;
+
+                    const response = await fetch(finalUrl, {
+                        method: "GET",
+                        redirect: "follow",
+                        signal: controller.signal
+                    });
+                    clearTimeout(timer);
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP 狀態異常 (${response.status})`);
+                    }
+                    return await response.json();
+                } catch (err) {
+                    clearTimeout(timer);
+                    if (attempt === retries) {
+                        if (err.name === "AbortError") {
+                            throw new Error("伺服器回應逾時，請確認網路訊號或至清單確認狀態。");
+                        }
+                        throw err;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 900));
+                }
+            }
+        }
+
         const userStr = localStorage.getItem("eq_user");
         if (!userStr) {
             window.location.href = "index.html";
@@ -72,7 +106,6 @@
             window.location.href = isTimeout ? "index.html?timeout=1" : "index.html";
         }
 
-        // --- 閒置 120 秒自動登出與即時倒數 ---
         function updateCountdownDisplay() {
             const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
             const remainMs = IDLE_LIMIT_MS - (Date.now() - last);
@@ -102,7 +135,6 @@
 
         setInterval(updateCountdownDisplay, 1000);
 
-        // --- 掃描器邏輯（修正連續掃描時的鏡頭狀態競爭問題） ---
         let currentMode = null;
         let isProcessing = false;
         let isScanning = false;
@@ -147,7 +179,6 @@
             resultDiv.style.color = "#333";
             resultDiv.innerText = isScanning ? "請對準 QR Code 進行掃描..." : "相機準備中...";
 
-            // 等上一次 stop() 徹底結束後再啟動鏡頭，避免連續掃描時狀態衝突
             cameraStopPromise.then(() => {
                 if (!currentMode) return;
                 if (!isScanning) {
@@ -227,7 +258,6 @@
         }
 
         function closeScanner(keepResult) {
-            // 立即更新畫面狀態，不等待硬體停止回呼，避免畫面卡在掃描器
             currentMode = null;
             isProcessing = false;
             document.getElementById("btn-borrow").className = "mode-btn";
@@ -270,8 +300,7 @@
 
             const url = `${API_URL}?action=${currentMode}&equipment_id=${encodeURIComponent(eqId)}&user_id=${encodeURIComponent(currentUser.user_id)}&user_name=${encodeURIComponent(currentUser.name)}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithRetry(url, 1)
                 .then(data => {
                     resetIdleTimer();
                     if (data.status === "success") {
