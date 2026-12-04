@@ -15,7 +15,6 @@
         h2 { margin: 0 0 12px 0; color: #333; font-size: 20px; }
         .section-divider { margin-top: 28px; padding-top: 20px; border-top: 2px solid #dee2e6; }
         
-        /* 管理員專用三格獨立統計區塊 */
         .summary-grid { display: none; gap: 10px; margin-bottom: 15px; }
         .stat-card { flex: 1; background: white; padding: 14px 8px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); text-align: center; }
         .stat-label { display: block; font-size: 14px; font-weight: bold; margin-bottom: 6px; }
@@ -52,10 +51,8 @@
             <span id="countdown-display" class="countdown-badge">120 秒後自動登出</span>
         </div>
 
-        <!-- 第一區：admin 看所有設備狀態總覽；teacher 與 student 看自己目前借用的設備 -->
         <h2 id="current-title">資料載入中...</h2>
 
-        <!-- admin 專用的數量統計區塊（可借用：綠 / 借出中：紅 / 所有設備：藍） -->
         <div id="admin-summary" class="summary-grid">
             <div class="stat-card stat-available">
                 <span class="stat-label">可借用</span>
@@ -71,7 +68,6 @@
             </div>
         </div>
 
-        <!-- admin 專用的狀態篩選列 -->
         <div id="admin-filters" class="filter-group">
             <button class="filter-btn active" onclick="filterItems('all', this)">全部設備</button>
             <button class="filter-btn" onclick="filterItems('可借用', this)">可借用</button>
@@ -80,13 +76,11 @@
 
         <div id="current-list-container"></div>
 
-        <!-- 第二區（僅 admin 顯示）：管理員自己目前借用的設備 -->
         <div id="admin-my-borrowed-section" class="section-divider" style="display: none;">
             <h2 id="admin-my-borrowed-title">目前借用的設備</h2>
             <div id="admin-my-borrowed-container"></div>
         </div>
 
-        <!-- 第三區：個人已歸還紀錄（所有身分皆只顯示自己的） -->
         <div class="section-divider">
             <h2 id="returned-title">已歸還紀錄</h2>
             <div id="returned-list-container"></div>
@@ -95,11 +89,11 @@
 
     <script>
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
-        const IDLE_LIMIT_MS = 120000; // 閒置上限 120 秒
+        const IDLE_LIMIT_MS = 120000;
 
         const userStr = localStorage.getItem("eq_user");
         if (!userStr) {
-            window.location.href = "index.html";
+            window.location.replace("index.html");
         }
         const currentUser = JSON.parse(userStr);
         let allItems = [];
@@ -107,10 +101,9 @@
         function logout(isTimeout) {
             localStorage.removeItem("eq_user");
             localStorage.removeItem("eq_last_active");
-            window.location.href = isTimeout ? "index.html?timeout=1" : "index.html";
+            window.location.replace(isTimeout ? "index.html?timeout=1" : "index.html");
         }
 
-        // --- 閒置 120 秒自動登出與即時倒數機制 ---
         function updateCountdownDisplay() {
             const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
             const remainMs = IDLE_LIMIT_MS - (Date.now() - last);
@@ -140,7 +133,6 @@
 
         setInterval(updateCountdownDisplay, 1000);
 
-        // --- 權限標題初始化（admin 看總覽，teacher 與 student 權限相同） ---
         if (currentUser.role === "admin") {
             document.getElementById("current-title").innerText = "所有設備狀態總覽（管理員權限）";
             document.getElementById("admin-summary").style.display = "flex";
@@ -163,6 +155,17 @@
             document.getElementById("count-total").innerText = totalCount;
         }
 
+        function fetchWithTimeout(url, timeoutMs = 15000) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            return fetch(url, {
+                method: "GET",
+                cache: "no-store",
+                redirect: "follow",
+                signal: controller.signal
+            }).finally(() => clearTimeout(timer));
+        }
+
         function loadList() {
             resetIdleTimer();
             const currentContainer = document.getElementById("current-list-container");
@@ -175,10 +178,13 @@
             }
             returnedContainer.innerHTML = `<div class="empty-msg">資料讀取中，請稍候...</div>`;
 
-            const url = `${API_URL}?action=list&user_id=${encodeURIComponent(currentUser.user_id)}&role=${encodeURIComponent(currentUser.role)}`;
+            const url = `${API_URL}?action=list&user_id=${encodeURIComponent(currentUser.user_id)}&role=${encodeURIComponent(currentUser.role)}&_t=${Date.now()}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithTimeout(url, 15000)
+                .then(res => {
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    return res.json();
+                })
                 .then(data => {
                     resetIdleTimer();
                     if (data.status === "success") {
@@ -201,7 +207,10 @@
                     }
                 })
                 .catch(err => {
-                    currentContainer.innerHTML = `<div class="empty-msg" style="color:red;">連線錯誤，請稍後再試。</div>`;
+                    const errText = err.name === "AbortError"
+                        ? "連線逾時（超過 15 秒未回應），請點右上角「重新整理」再試一次。"
+                        : "連線或資料解析錯誤，請點右上角「重新整理」再試一次。";
+                    currentContainer.innerHTML = `<div class="empty-msg" style="color:red;">${errText}</div>`;
                     adminMyContainer.innerHTML = "";
                     returnedContainer.innerHTML = "";
                 });
