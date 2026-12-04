@@ -42,7 +42,6 @@
             <button id="btn-return" class="mode-btn" onclick="openScanner('return')">📥 歸還模式</button>
         </div>
 
-        <!-- 點擊模式後才會顯示的掃描區塊 -->
         <div id="scanner-section">
             <div id="mode-banner"></div>
             <select id="camera-select"></select>
@@ -50,15 +49,13 @@
             <button class="close-cam-btn" onclick="closeScanner(false)">關閉相機</button>
         </div>
 
-        <!-- 獨立的狀態與結果顯示區 -->
         <div id="result">相機準備中...</div>
     </div>
 
     <script>
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
-        const IDLE_LIMIT_MS = 120000; // 閒置上限 120 秒
+        const IDLE_LIMIT_MS = 120000;
 
-        // 檢查登入狀態
         const userStr = localStorage.getItem("eq_user");
         if (!userStr) {
             window.location.href = "index.html";
@@ -75,7 +72,7 @@
             window.location.href = isTimeout ? "index.html?timeout=1" : "index.html";
         }
 
-        // --- 閒置 120 秒自動登出與即時倒數機制 ---
+        // --- 閒置 120 秒自動登出與即時倒數 ---
         function updateCountdownDisplay() {
             const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
             const remainMs = IDLE_LIMIT_MS - (Date.now() - last);
@@ -105,11 +102,12 @@
 
         setInterval(updateCountdownDisplay, 1000);
 
-        // --- 掃描器邏輯 ---
+        // --- 掃描器邏輯（修正連續掃描時的鏡頭狀態競爭問題） ---
         let currentMode = null;
         let isProcessing = false;
         let isScanning = false;
         let camerasLoaded = false;
+        let cameraStopPromise = Promise.resolve();
 
         const html5QrCode = new Html5Qrcode("reader");
         const config = { fps: 10, qrbox: { width: 250, height: 250 } };
@@ -140,34 +138,22 @@
             resetIdleTimer();
             const scannerSection = document.getElementById("scanner-section");
             const resultDiv = document.getElementById("result");
-            const wasAlreadyOpen = (scannerSection.style.display === "block");
-            const isSwitchingMode = (wasAlreadyOpen && currentMode !== mode);
 
             updateModeUI(mode);
             isProcessing = false;
 
-            if (isSwitchingMode) {
-                scannerSection.style.display = "none";
-                resultDiv.style.display = "none";
+            scannerSection.style.display = "block";
+            resultDiv.style.display = "block";
+            resultDiv.style.color = "#333";
+            resultDiv.innerText = isScanning ? "請對準 QR Code 進行掃描..." : "相機準備中...";
 
-                setTimeout(() => {
-                    scannerSection.style.display = "block";
-                    resultDiv.style.display = "block";
-                    resultDiv.style.color = "#333";
-                    resultDiv.innerText = isScanning ? "請對準 QR Code 進行掃描..." : "相機準備中...";
-                    if (!isScanning) {
-                        initOrStartCamera();
-                    }
-                }, 100);
-            } else {
-                scannerSection.style.display = "block";
-                resultDiv.style.display = "block";
-                resultDiv.style.color = "#333";
-                resultDiv.innerText = isScanning ? "請對準 QR Code 進行掃描..." : "相機準備中...";
+            // 等上一次 stop() 徹底結束後再啟動鏡頭，避免連續掃描時狀態衝突
+            cameraStopPromise.then(() => {
+                if (!currentMode) return;
                 if (!isScanning) {
                     initOrStartCamera();
                 }
-            }
+            });
         }
 
         function initOrStartCamera() {
@@ -206,9 +192,13 @@
         }
 
         function startCamera(cameraId) {
-            if (isScanning) return;
+            if (isScanning || !currentMode) return;
             html5QrCode.start(cameraId, config, onScanSuccess)
                 .then(() => {
+                    if (!currentMode) {
+                        stopCameraHardware();
+                        return;
+                    }
                     isScanning = true;
                     const resultDiv = document.getElementById("result");
                     resultDiv.style.color = "#333";
@@ -223,38 +213,43 @@
                 });
         }
 
-        function closeScanner(keepResult) {
-            const resetUI = () => {
-                isScanning = false;
-                currentMode = null;
-                document.getElementById("btn-borrow").className = "mode-btn";
-                document.getElementById("btn-return").className = "mode-btn";
-                document.getElementById("scanner-section").style.display = "none";
-                if (!keepResult) {
-                    document.getElementById("result").style.display = "none";
-                }
-            };
-
-            if (isScanning) {
-                html5QrCode.stop().then(resetUI).catch(err => {
+        function stopCameraHardware() {
+            if (!isScanning) return cameraStopPromise;
+            isScanning = false;
+            cameraStopPromise = html5QrCode.stop()
+                .then(() => {
+                    try { html5QrCode.clear(); } catch (e) {}
+                })
+                .catch(err => {
                     console.error("停止鏡頭失敗", err);
-                    resetUI();
                 });
-            } else {
-                resetUI();
+            return cameraStopPromise;
+        }
+
+        function closeScanner(keepResult) {
+            // 立即更新畫面狀態，不等待硬體停止回呼，避免畫面卡在掃描器
+            currentMode = null;
+            isProcessing = false;
+            document.getElementById("btn-borrow").className = "mode-btn";
+            document.getElementById("btn-return").className = "mode-btn";
+            document.getElementById("scanner-section").style.display = "none";
+            if (!keepResult) {
+                document.getElementById("result").style.display = "none";
             }
+
+            stopCameraHardware();
         }
 
         cameraSelect.addEventListener("change", () => {
             resetIdleTimer();
-            if (isScanning) {
-                html5QrCode.stop().then(() => {
-                    isScanning = false;
+            const activeMode = currentMode;
+            if (!activeMode) return;
+
+            stopCameraHardware().then(() => {
+                if (currentMode === activeMode) {
                     startCamera(cameraSelect.value);
-                }).catch(err => console.error("停止鏡頭失敗", err));
-            } else {
-                startCamera(cameraSelect.value);
-            }
+                }
+            });
         });
 
         function onScanSuccess(decodedText) {
@@ -276,16 +271,12 @@
             const url = `${API_URL}?action=${currentMode}&equipment_id=${encodeURIComponent(eqId)}&user_id=${encodeURIComponent(currentUser.user_id)}&user_name=${encodeURIComponent(currentUser.name)}`;
 
             fetch(url)
-                .then(response => {
-                    if (!response.ok) throw new Error(`HTTP 狀態碼 ${response.status}`);
-                    return response.json();
-                })
+                .then(res => res.json())
                 .then(data => {
                     resetIdleTimer();
                     if (data.status === "success") {
                         resultDiv.style.color = "green";
                         resultDiv.innerText = data.message;
-                        isProcessing = false;
                         closeScanner(true);
                     } else {
                         resultDiv.style.color = "red";
