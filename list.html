@@ -8,12 +8,14 @@
         body { font-family: sans-serif; background-color: #f8f9fa; padding: 15px; margin: 0; }
         .container { max-width: 700px; margin: 0 auto; }
         .header-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; gap: 10px; }
+        .header-actions { display: flex; gap: 8px; }
         .back-btn { padding: 10px 16px; background-color: #0056b3; color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: bold; cursor: pointer; }
         .refresh-btn { padding: 10px 14px; background-color: #6c757d; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
+        .countdown-badge { font-size: 13px; color: #d97706; font-weight: bold; background: white; padding: 8px 12px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
         h2 { margin: 0 0 12px 0; color: #333; font-size: 20px; }
         .section-divider { margin-top: 28px; padding-top: 20px; border-top: 2px solid #dee2e6; }
         
-        /* 老師專用三格獨立統計區塊 */
+        /* 管理員專用三格獨立統計區塊 */
         .summary-grid { display: none; gap: 10px; margin-bottom: 15px; }
         .stat-card { flex: 1; background: white; padding: 14px 8px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); text-align: center; }
         .stat-label { display: block; font-size: 14px; font-weight: bold; margin-bottom: 6px; }
@@ -43,15 +45,18 @@
 <body>
     <div class="container">
         <div class="header-bar">
-            <button class="back-btn" onclick="window.location.href='scan.html'">返回掃描器</button>
-            <button class="refresh-btn" onclick="loadList()">重新整理</button>
+            <div class="header-actions">
+                <button class="back-btn" onclick="window.location.href='scan.html'">返回掃描器</button>
+                <button class="refresh-btn" onclick="loadList()">重新整理</button>
+            </div>
+            <span id="countdown-display" class="countdown-badge">120 秒後自動登出</span>
         </div>
 
-        <!-- 第一區：老師看所有設備狀態總覽；學生看自己目前借用的設備 -->
+        <!-- 第一區：admin 看所有設備狀態總覽；teacher 與 student 看自己目前借用的設備 -->
         <h2 id="current-title">資料載入中...</h2>
 
-        <!-- 老師專用的數量統計區塊（可借用：綠 / 借出中：紅 / 所有設備：藍） -->
-        <div id="teacher-summary" class="summary-grid">
+        <!-- admin 專用的數量統計區塊（可借用：綠 / 借出中：紅 / 所有設備：藍） -->
+        <div id="admin-summary" class="summary-grid">
             <div class="stat-card stat-available">
                 <span class="stat-label">可借用</span>
                 <span class="stat-num" id="count-available">0</span>
@@ -66,8 +71,8 @@
             </div>
         </div>
 
-        <!-- 老師專用的狀態篩選列 -->
-        <div id="teacher-filters" class="filter-group">
+        <!-- admin 專用的狀態篩選列 -->
+        <div id="admin-filters" class="filter-group">
             <button class="filter-btn active" onclick="filterItems('all', this)">全部設備</button>
             <button class="filter-btn" onclick="filterItems('可借用', this)">可借用</button>
             <button class="filter-btn" onclick="filterItems('借出中', this)">借出中</button>
@@ -75,13 +80,13 @@
 
         <div id="current-list-container"></div>
 
-        <!-- 第二區（僅老師顯示）：老師自己目前借用的設備 -->
-        <div id="teacher-my-borrowed-section" class="section-divider" style="display: none;">
-            <h2 id="teacher-my-borrowed-title">目前借用的設備</h2>
-            <div id="teacher-my-borrowed-container"></div>
+        <!-- 第二區（僅 admin 顯示）：管理員自己目前借用的設備 -->
+        <div id="admin-my-borrowed-section" class="section-divider" style="display: none;">
+            <h2 id="admin-my-borrowed-title">目前借用的設備</h2>
+            <div id="admin-my-borrowed-container"></div>
         </div>
 
-        <!-- 第三區：個人已歸還紀錄（老師與學生皆只顯示自己的） -->
+        <!-- 第三區：個人已歸還紀錄（所有身分皆只顯示自己的） -->
         <div class="section-divider">
             <h2 id="returned-title">已歸還紀錄</h2>
             <div id="returned-list-container"></div>
@@ -89,8 +94,8 @@
     </div>
 
     <script>
-        const API_URL = "https://script.google.com/macros/s/AKfycbwld9ZFCvrhPCx3sk1Jfl0h_j0g11USfSoXU0FH5oCHgn9ozAlKvbkj3UCc4ZDL-Zuj/exec";
-        const IDLE_LIMIT_MS = 60000; // 閒置上限 60 秒
+        const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
+        const IDLE_LIMIT_MS = 120000; // 閒置上限 120 秒
 
         const userStr = localStorage.getItem("eq_user");
         if (!userStr) {
@@ -105,9 +110,21 @@
             window.location.href = isTimeout ? "index.html?timeout=1" : "index.html";
         }
 
-        // --- 閒置 60 秒自動登出機制 ---
+        // --- 閒置 120 秒自動登出與即時倒數機制 ---
+        function updateCountdownDisplay() {
+            const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
+            const remainMs = IDLE_LIMIT_MS - (Date.now() - last);
+            if (remainMs <= 0) {
+                logout(true);
+                return;
+            }
+            const remainSec = Math.ceil(remainMs / 1000);
+            document.getElementById("countdown-display").innerText = `${remainSec} 秒後自動登出`;
+        }
+
         function resetIdleTimer() {
             localStorage.setItem("eq_last_active", String(Date.now()));
+            updateCountdownDisplay();
         }
 
         const initLastActive = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
@@ -121,27 +138,22 @@
             document.addEventListener(evt, resetIdleTimer, { passive: true });
         });
 
-        setInterval(() => {
-            const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
-            if (Date.now() - last > IDLE_LIMIT_MS) {
-                logout(true);
-            }
-        }, 1000);
+        setInterval(updateCountdownDisplay, 1000);
 
-        // --- 權限標題初始化 ---
-        if (currentUser.role === "teacher") {
-            document.getElementById("current-title").innerText = "所有設備狀態總覽（老師權限）";
-            document.getElementById("teacher-summary").style.display = "flex";
-            document.getElementById("teacher-filters").style.display = "flex";
-            document.getElementById("teacher-my-borrowed-section").style.display = "block";
-            document.getElementById("teacher-my-borrowed-title").innerText = `${currentUser.name} 目前借用的設備`;
+        // --- 權限標題初始化（admin 看總覽，teacher 與 student 權限相同） ---
+        if (currentUser.role === "admin") {
+            document.getElementById("current-title").innerText = "所有設備狀態總覽（管理員權限）";
+            document.getElementById("admin-summary").style.display = "flex";
+            document.getElementById("admin-filters").style.display = "flex";
+            document.getElementById("admin-my-borrowed-section").style.display = "block";
+            document.getElementById("admin-my-borrowed-title").innerText = `${currentUser.name} 目前借用的設備`;
         } else {
             document.getElementById("current-title").innerText = `${currentUser.name} 目前借用的設備`;
         }
         document.getElementById("returned-title").innerText = `${currentUser.name} 已歸還的設備`;
 
-        function updateTeacherSummary(items) {
-            if (currentUser.role !== "teacher") return;
+        function updateAdminSummary(items) {
+            if (currentUser.role !== "admin") return;
             const availableCount = items.filter(item => item.status === "可借用").length;
             const borrowedCount = items.filter(item => item.status === "借出中").length;
             const totalCount = items.length;
@@ -154,12 +166,12 @@
         function loadList() {
             resetIdleTimer();
             const currentContainer = document.getElementById("current-list-container");
-            const teacherMyContainer = document.getElementById("teacher-my-borrowed-container");
+            const adminMyContainer = document.getElementById("admin-my-borrowed-container");
             const returnedContainer = document.getElementById("returned-list-container");
 
             currentContainer.innerHTML = `<div class="empty-msg">資料讀取中，請稍候...</div>`;
-            if (currentUser.role === "teacher") {
-                teacherMyContainer.innerHTML = `<div class="empty-msg">資料讀取中，請稍候...</div>`;
+            if (currentUser.role === "admin") {
+                adminMyContainer.innerHTML = `<div class="empty-msg">資料讀取中，請稍候...</div>`;
             }
             returnedContainer.innerHTML = `<div class="empty-msg">資料讀取中，請稍候...</div>`;
 
@@ -171,27 +183,26 @@
                     resetIdleTimer();
                     if (data.status === "success") {
                         allItems = data.items || [];
-                        updateTeacherSummary(allItems);
+                        updateAdminSummary(allItems);
                         renderCurrentItems(allItems);
 
-                        // 若為老師，另外篩選出「老師自己目前借用中」的設備
-                        if (currentUser.role === "teacher") {
+                        if (currentUser.role === "admin") {
                             const myBorrowed = allItems.filter(
                                 item => item.status === "借出中" && String(item.borrower_id).trim() === String(currentUser.user_id).trim()
                             );
-                            renderTeacherMyBorrowed(myBorrowed);
+                            renderAdminMyBorrowed(myBorrowed);
                         }
 
                         renderReturnedItems(data.returned_items || []);
                     } else {
                         currentContainer.innerHTML = `<div class="empty-msg" style="color:red;">讀取失敗：${data.message}</div>`;
-                        teacherMyContainer.innerHTML = "";
+                        adminMyContainer.innerHTML = "";
                         returnedContainer.innerHTML = "";
                     }
                 })
                 .catch(err => {
                     currentContainer.innerHTML = `<div class="empty-msg" style="color:red;">連線錯誤，請稍後再試。</div>`;
-                    teacherMyContainer.innerHTML = "";
+                    adminMyContainer.innerHTML = "";
                     returnedContainer.innerHTML = "";
                 });
         }
@@ -212,7 +223,7 @@
         function renderCurrentItems(items) {
             const container = document.getElementById("current-list-container");
             if (!items || items.length === 0) {
-                const emptyText = currentUser.role === "teacher" ? "目前沒有符合條件的設備。" : "您目前沒有借用任何設備。";
+                const emptyText = currentUser.role === "admin" ? "目前沒有符合條件的設備。" : "您目前沒有借用任何設備。";
                 container.innerHTML = `<div class="empty-msg">${emptyText}</div>`;
                 return;
             }
@@ -244,8 +255,8 @@
             }).join("");
         }
 
-        function renderTeacherMyBorrowed(items) {
-            const container = document.getElementById("teacher-my-borrowed-container");
+        function renderAdminMyBorrowed(items) {
+            const container = document.getElementById("admin-my-borrowed-container");
             if (!items || items.length === 0) {
                 container.innerHTML = `<div class="empty-msg">您目前沒有借用任何設備。</div>`;
                 return;
