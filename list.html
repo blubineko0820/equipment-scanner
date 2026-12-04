@@ -93,7 +93,7 @@
 
         const userStr = localStorage.getItem("eq_user");
         if (!userStr) {
-            window.location.replace("index.html");
+            window.location.href = "index.html";
         }
         const currentUser = JSON.parse(userStr);
         let allItems = [];
@@ -101,7 +101,7 @@
         function logout(isTimeout) {
             localStorage.removeItem("eq_user");
             localStorage.removeItem("eq_last_active");
-            window.location.replace(isTimeout ? "index.html?timeout=1" : "index.html");
+            window.location.href = isTimeout ? "index.html?timeout=1" : "index.html";
         }
 
         function updateCountdownDisplay() {
@@ -155,17 +155,6 @@
             document.getElementById("count-total").innerText = totalCount;
         }
 
-        function fetchWithTimeout(url, timeoutMs = 15000) {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), timeoutMs);
-            return fetch(url, {
-                method: "GET",
-                cache: "no-store",
-                redirect: "follow",
-                signal: controller.signal
-            }).finally(() => clearTimeout(timer));
-        }
-
         function loadList() {
             resetIdleTimer();
             const currentContainer = document.getElementById("current-list-container");
@@ -178,13 +167,10 @@
             }
             returnedContainer.innerHTML = `<div class="empty-msg">資料讀取中，請稍候...</div>`;
 
-            const url = `${API_URL}?action=list&user_id=${encodeURIComponent(currentUser.user_id)}&role=${encodeURIComponent(currentUser.role)}&_t=${Date.now()}`;
+            const url = `${API_URL}?action=list&user_id=${encodeURIComponent(currentUser.user_id)}&role=${encodeURIComponent(currentUser.role)}`;
 
-            fetchWithTimeout(url, 15000)
-                .then(res => {
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    return res.json();
-                })
+            fetch(url)
+                .then(res => res.json())
                 .then(data => {
                     resetIdleTimer();
                     if (data.status === "success") {
@@ -207,10 +193,7 @@
                     }
                 })
                 .catch(err => {
-                    const errText = err.name === "AbortError"
-                        ? "連線逾時（超過 15 秒未回應），請點右上角「重新整理」再試一次。"
-                        : "連線或資料解析錯誤，請點右上角「重新整理」再試一次。";
-                    currentContainer.innerHTML = `<div class="empty-msg" style="color:red;">${errText}</div>`;
+                    currentContainer.innerHTML = `<div class="empty-msg" style="color:red;">連線錯誤，請稍後再試。</div>`;
                     adminMyContainer.innerHTML = "";
                     returnedContainer.innerHTML = "";
                 });
