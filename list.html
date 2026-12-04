@@ -91,6 +91,40 @@
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
         const IDLE_LIMIT_MS = 120000;
 
+        async function fetchWithRetry(url, retries = 2, timeoutMs = 15000) {
+            for (let attempt = 0; attempt <= retries; attempt++) {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+                try {
+                    const sep = url.includes("?") ? "&" : "?";
+                    const uniqueKey = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${attempt}`;
+                    const finalUrl = `${url}${sep}_r=${uniqueKey}`;
+
+                    const response = await fetch(finalUrl, {
+                        method: "GET",
+                        redirect: "follow",
+                        signal: controller.signal
+                    });
+                    clearTimeout(timer);
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP 狀態異常 (${response.status})`);
+                    }
+                    return await response.json();
+                } catch (err) {
+                    clearTimeout(timer);
+                    if (attempt === retries) {
+                        if (err.name === "AbortError") {
+                            throw new Error("伺服器回應逾時，請按「重新整理」再試一次。");
+                        }
+                        throw err;
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 800));
+                }
+            }
+        }
+
         const userStr = localStorage.getItem("eq_user");
         if (!userStr) {
             window.location.href = "index.html";
@@ -169,8 +203,7 @@
 
             const url = `${API_URL}?action=list&user_id=${encodeURIComponent(currentUser.user_id)}&role=${encodeURIComponent(currentUser.role)}`;
 
-            fetch(url)
-                .then(res => res.json())
+            fetchWithRetry(url)
                 .then(data => {
                     resetIdleTimer();
                     if (data.status === "success") {
@@ -193,7 +226,7 @@
                     }
                 })
                 .catch(err => {
-                    currentContainer.innerHTML = `<div class="empty-msg" style="color:red;">連線錯誤，請稍後再試。</div>`;
+                    currentContainer.innerHTML = `<div class="empty-msg" style="color:red;">連線錯誤：${err.message || "請稍後再試。"}</div>`;
                     adminMyContainer.innerHTML = "";
                     returnedContainer.innerHTML = "";
                 });
