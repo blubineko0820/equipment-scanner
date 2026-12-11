@@ -17,7 +17,6 @@
         h2 { margin: 0 0 12px 0; color: #333; font-size: 20px; }
         .section-divider { margin-top: 28px; padding-top: 20px; border-top: 2px solid #dee2e6; }
         
-        /* 可直接點擊的數字統計卡片 */
         .summary-grid { display: none; gap: 10px; margin-bottom: 16px; }
         .stat-card {
             flex: 1;
@@ -67,7 +66,7 @@
     <div class="container">
         <div class="header-bar">
             <div class="header-actions">
-                <button class="back-btn" onclick="navigateTo('scan.html')">返回掃描器</button>
+                <button class="back-btn" onclick="navigateTo('scan.html')">返回掃描頁</button>
                 <button class="refresh-btn" onclick="loadList()">重新整理</button>
             </div>
             <div class="header-right">
@@ -78,7 +77,6 @@
 
         <h2 id="current-title">資料載入中...</h2>
 
-        <!-- 直接點擊數字卡片即可切換篩選 -->
         <div id="admin-summary" class="summary-grid">
             <div id="card-available" class="stat-card stat-available" onclick="filterItems('可借用', this)">
                 <span class="stat-label">可借用</span>
@@ -111,29 +109,35 @@
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
         const IDLE_LIMIT_MS = 120000;
 
-        // --- 純記憶體登入狀態管理（重新整理或關閉分頁即清空記憶體並要求重登） ---
         let memoryAuth = null;
 
         (function initAuth() {
-            const navRaw = sessionStorage.getItem("eq_nav_auth");
-            sessionStorage.removeItem("eq_nav_auth");
+            const navEntries = performance.getEntriesByType("navigation");
+            const isReload = navEntries.length > 0 && navEntries[0].type === "reload";
 
-            if (navRaw) {
+            if (isReload) {
+                sessionStorage.removeItem("eq_session_auth");
+                window.location.href = "index.html?reason=expired&redirect=list.html";
+                return;
+            }
+
+            const sessionRaw = sessionStorage.getItem("eq_session_auth");
+            if (sessionRaw) {
                 try {
-                    const parsed = JSON.parse(navRaw);
+                    const parsed = JSON.parse(sessionRaw);
                     if (Date.now() - parsed.lastActive > IDLE_LIMIT_MS) {
+                        sessionStorage.removeItem("eq_session_auth");
                         window.location.href = "index.html?reason=timeout";
                         return;
                     }
                     memoryAuth = parsed;
                     return;
-                } catch (e) {}
+                } catch (e) {
+                    sessionStorage.removeItem("eq_session_auth");
+                }
             }
 
-            const navEntries = performance.getEntriesByType("navigation");
-            const isReload = navEntries.length > 0 && navEntries[0].type === "reload";
-            const reason = isReload ? "expired" : "need_login";
-            window.location.href = `index.html?reason=${reason}&redirect=list.html`;
+            window.location.href = "index.html?reason=need_login&redirect=list.html";
         })();
 
         const currentUser = memoryAuth ? memoryAuth.user : null;
@@ -145,13 +149,13 @@
                 window.location.href = `index.html?reason=need_login&redirect=${encodeURIComponent(page)}`;
                 return;
             }
-            sessionStorage.setItem("eq_nav_auth", JSON.stringify(memoryAuth));
+            sessionStorage.setItem("eq_session_auth", JSON.stringify(memoryAuth));
             window.location.href = page;
         }
 
         function logout(reason = "logout") {
             memoryAuth = null;
-            sessionStorage.removeItem("eq_nav_auth");
+            sessionStorage.removeItem("eq_session_auth");
             window.location.href = `index.html?reason=${encodeURIComponent(reason)}`;
         }
 
@@ -169,6 +173,7 @@
         function resetIdleTimer() {
             if (!memoryAuth) return;
             memoryAuth.lastActive = Date.now();
+            sessionStorage.setItem("eq_session_auth", JSON.stringify(memoryAuth));
             updateCountdownDisplay();
         }
 
@@ -214,7 +219,7 @@
             setInterval(updateCountdownDisplay, 1000);
 
             if (currentUser.role === "admin") {
-                document.getElementById("current-title").innerText = "所有設備狀態總覽（管理員權限）";
+                document.getElementById("current-title").innerText = "所有設備狀態總覽";
                 document.getElementById("admin-summary").style.display = "flex";
                 document.getElementById("admin-my-borrowed-section").style.display = "block";
                 document.getElementById("admin-my-borrowed-title").innerText = `${currentUser.name} 目前借用的設備`;
@@ -358,7 +363,7 @@
         function renderReturnedItems(items) {
             const container = document.getElementById("returned-list-container");
             if (!items || items.length === 0) {
-                container.innerHTML = `<div class="empty-msg">您目前尚無已歸還的設備紀錄。</div>`;
+                container.innerHTML = `<div class="empty-msg">目前沒有已歸還的設備。</div>`;
                 return;
             }
 
