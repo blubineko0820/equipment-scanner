@@ -11,17 +11,25 @@
         .top-bar { display: flex; justify-content: space-between; align-items: center; background: white; padding: 10px 15px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 12px; font-size: 14px; gap: 8px; }
         .user-meta { text-align: left; line-height: 1.4; }
         .countdown-text { display: block; font-size: 12px; color: #d97706; font-weight: bold; }
-        .logout-btn { background: #6c757d; color: white; border: none; padding: 6px 12px; border-radius: 5px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+        .logout-btn { background: #dc3545; color: white; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: bold; white-space: nowrap; }
         .list-btn { width: 100%; padding: 12px; background-color: #343a40; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; margin-bottom: 15px; }
         .mode-group { display: flex; gap: 10px; margin-bottom: 15px; }
         .mode-btn { flex: 1; padding: 16px 12px; font-size: 16px; font-weight: bold; border: 2px solid #dee2e6; border-radius: 8px; background: white; color: #333; cursor: pointer; transition: all 0.15s; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
         .mode-btn.active-borrow { background-color: #0056b3; color: white; border-color: #0056b3; }
         .mode-btn.active-return { background-color: #d97706; color: white; border-color: #d97706; }
+
+        .camera-alert-box { display: none; background: white; border: 2px solid #f59e0b; border-radius: 10px; padding: 18px 16px; margin-bottom: 15px; text-align: left; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+        .camera-alert-box.error-box { border-color: #dc3545; background-color: #fff5f5; }
+        .camera-alert-box.waiting-box { border-color: #0056b3; background-color: #eff6ff; text-align: center; }
+        .camera-alert-title { font-size: 16px; font-weight: bold; margin-bottom: 8px; color: #1f2937; }
+        .camera-alert-desc { font-size: 14px; color: #4b5563; line-height: 1.6; margin-bottom: 12px; }
+        .retry-cam-btn { width: 100%; padding: 10px; background-color: #0056b3; color: white; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; }
+
         #scanner-section { display: none; }
         #mode-banner { padding: 10px; border-radius: 6px; font-weight: bold; margin-bottom: 12px; font-size: 15px; }
         #camera-select { margin-bottom: 12px; padding: 10px; font-size: 15px; border-radius: 6px; width: 100%; border: 1px solid #ccc; background: white; }
         #reader { width: 100%; margin: 0 auto; background: black; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); overflow: hidden; }
-        #result { display: none; margin-top: 15px; padding: 14px; background: white; border-radius: 8px; font-size: 17px; font-weight: bold; color: #333; white-space: pre-wrap; line-height: 1.5; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+        #result { display: none; margin-top: 15px; padding: 14px; background: white; border-radius: 8px; font-size: 16px; font-weight: bold; color: #333; white-space: pre-wrap; line-height: 1.5; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
         .close-cam-btn { margin-top: 15px; width: 100%; padding: 10px; background-color: #e9ecef; color: #495057; border: 1px solid #ced4da; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; }
     </style>
 </head>
@@ -32,12 +40,18 @@
                 <div id="user-info">載入中...</div>
                 <span id="countdown-display" class="countdown-text">120 秒後自動登出</span>
             </div>
-            <button class="logout-btn" onclick="logout(false)">登出</button>
+            <button class="logout-btn" onclick="logout('logout')">登出</button>
         </div>
 
-        <button class="list-btn" onclick="window.location.href='list.html'">查看目前借出清單</button>
+        <button class="list-btn" onclick="navigateTo('list.html')">查看目前借出清單</button>
 
-        <div class="mode-group">
+        <div id="camera-status-box" class="camera-alert-box">
+            <div id="camera-status-title" class="camera-alert-title"></div>
+            <div id="camera-status-desc" class="camera-alert-desc"></div>
+            <button id="retry-cam-btn" class="retry-cam-btn" onclick="checkAndRequestCameraPermission()">重新檢查相機權限</button>
+        </div>
+
+        <div id="mode-group" class="mode-group">
             <button id="btn-borrow" class="mode-btn" onclick="openScanner('borrow')">📤 借用模式</button>
             <button id="btn-return" class="mode-btn" onclick="openScanner('return')">📥 歸還模式</button>
         </div>
@@ -49,14 +63,89 @@
             <button class="close-cam-btn" onclick="closeScanner(false)">關閉相機</button>
         </div>
 
-        <div id="result">相機準備中...</div>
+        <div id="result"></div>
     </div>
 
     <script>
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
         const IDLE_LIMIT_MS = 120000;
 
-        async function fetchWithRetry(url, retries = 1, timeoutMs = 15000) {
+        // --- 純記憶體登入狀態管理（重新整理或關閉分頁即清空記憶體並要求重登） ---
+        let memoryAuth = null;
+
+        (function initAuth() {
+            const navRaw = sessionStorage.getItem("eq_nav_auth");
+            // 立即刪除一次性跳頁憑證：若使用者在此頁按重新整理，將讀不到憑證而導回登入頁
+            sessionStorage.removeItem("eq_nav_auth");
+
+            if (navRaw) {
+                try {
+                    const parsed = JSON.parse(navRaw);
+                    if (Date.now() - parsed.lastActive > IDLE_LIMIT_MS) {
+                        window.location.href = "index.html?reason=timeout";
+                        return;
+                    }
+                    memoryAuth = parsed;
+                    return;
+                } catch (e) {}
+            }
+
+            // 區分「重整導致過期」與「直接打網址未登入」
+            const navEntries = performance.getEntriesByType("navigation");
+            const isReload = navEntries.length > 0 && navEntries[0].type === "reload";
+            const reason = isReload ? "expired" : "need_login";
+            window.location.href = `index.html?reason=${reason}&redirect=scan.html`;
+        })();
+
+        const currentUser = memoryAuth ? memoryAuth.user : null;
+        if (currentUser) {
+            let roleLabel = "學生";
+            if (currentUser.role === "admin") roleLabel = "管理員";
+            else if (currentUser.role === "teacher") roleLabel = "老師";
+            document.getElementById("user-info").innerText = `${currentUser.name} (${roleLabel} / ${currentUser.user_id})`;
+        }
+
+        function navigateTo(page) {
+            if (!memoryAuth) {
+                window.location.href = `index.html?reason=need_login&redirect=${encodeURIComponent(page)}`;
+                return;
+            }
+            sessionStorage.setItem("eq_nav_auth", JSON.stringify(memoryAuth));
+            window.location.href = page;
+        }
+
+        function logout(reason = "logout") {
+            memoryAuth = null;
+            sessionStorage.removeItem("eq_nav_auth");
+            window.location.href = `index.html?reason=${encodeURIComponent(reason)}`;
+        }
+
+        function updateCountdownDisplay() {
+            if (!memoryAuth) return;
+            const remainMs = IDLE_LIMIT_MS - (Date.now() - memoryAuth.lastActive);
+            if (remainMs <= 0) {
+                logout("timeout");
+                return;
+            }
+            const remainSec = Math.ceil(remainMs / 1000);
+            document.getElementById("countdown-display").innerText = `${remainSec} 秒後自動登出`;
+        }
+
+        function resetIdleTimer() {
+            if (!memoryAuth) return;
+            memoryAuth.lastActive = Date.now();
+            updateCountdownDisplay();
+        }
+
+        if (memoryAuth) {
+            resetIdleTimer();
+            ["mousemove", "mousedown", "keydown", "touchstart", "scroll", "click"].forEach(evt => {
+                document.addEventListener(evt, resetIdleTimer, { passive: true });
+            });
+            setInterval(updateCountdownDisplay, 1000);
+        }
+
+        async function fetchWithRetry(url, retries = 1, timeoutMs = 12000) {
             for (let attempt = 0; attempt <= retries; attempt++) {
                 const controller = new AbortController();
                 const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -85,56 +174,122 @@
                         }
                         throw err;
                     }
-                    await new Promise(resolve => setTimeout(resolve, 900));
+                    await new Promise(resolve => setTimeout(resolve, 600));
                 }
             }
         }
 
-        const userStr = localStorage.getItem("eq_user");
-        if (!userStr) {
-            window.location.href = "index.html";
-        }
-        const currentUser = JSON.parse(userStr);
-        let roleLabel = "學生";
-        if (currentUser.role === "admin") roleLabel = "管理員";
-        else if (currentUser.role === "teacher") roleLabel = "老師";
-        document.getElementById("user-info").innerText = `${currentUser.name} (${roleLabel} / ${currentUser.user_id})`;
+        // --- 相機權限與無相機環境處理 ---
+        const statusBox = document.getElementById("camera-status-box");
+        const statusTitle = document.getElementById("camera-status-title");
+        const statusDesc = document.getElementById("camera-status-desc");
+        const retryCamBtn = document.getElementById("retry-cam-btn");
+        const modeGroup = document.getElementById("mode-group");
 
-        function logout(isTimeout) {
-            localStorage.removeItem("eq_user");
-            localStorage.removeItem("eq_last_active");
-            window.location.href = isTimeout ? "index.html?timeout=1" : "index.html";
-        }
+        function showCameraState(state, title, descHtml, showRetry = true) {
+            statusBox.style.display = "block";
+            statusBox.className = "camera-alert-box";
+            if (state === "error") statusBox.classList.add("error-box");
+            if (state === "waiting") statusBox.classList.add("waiting-box");
 
-        function updateCountdownDisplay() {
-            const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
-            const remainMs = IDLE_LIMIT_MS - (Date.now() - last);
-            if (remainMs <= 0) {
-                logout(true);
-                return;
-            }
-            const remainSec = Math.ceil(remainMs / 1000);
-            document.getElementById("countdown-display").innerText = `${remainSec} 秒後自動登出`;
+            statusTitle.innerText = title;
+            statusDesc.innerHTML = descHtml;
+            retryCamBtn.style.display = showRetry ? "block" : "none";
         }
 
-        function resetIdleTimer() {
-            localStorage.setItem("eq_last_active", String(Date.now()));
-            updateCountdownDisplay();
+        function hideCameraState() {
+            statusBox.style.display = "none";
         }
 
-        const initLastActive = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
-        if (initLastActive && (Date.now() - initLastActive > IDLE_LIMIT_MS)) {
-            logout(true);
-        } else {
+        async function checkAndRequestCameraPermission() {
             resetIdleTimer();
+            closeScanner(false);
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                modeGroup.style.display = "none";
+                showCameraState(
+                    "error",
+                    "❌ 無法存取相機功能（環境不支援）",
+                    "原因：目前瀏覽器不支援相機存取，或網址並非安全連線（HTTPS）。<br><strong>下一步：</strong>請改用 Chrome / Safari 開啟，並確認網址為 HTTPS 開頭。",
+                    true
+                );
+                return false;
+            }
+
+            showCameraState(
+                "waiting",
+                "⏳ 正在等待相機權限授權...",
+                "請在瀏覽器上方或系統彈出的視窗中點選<strong>「允許」</strong>，系統正在等待您的決定。",
+                false
+            );
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                stream.getTracks().forEach(track => track.stop());
+
+                const devices = await Html5Qrcode.getCameras();
+                if (!devices || devices.length === 0) {
+                    modeGroup.style.display = "none";
+                    showCameraState(
+                        "error",
+                        "📷 偵測不到任何相機裝置（無相機環境）",
+                        "原因：您的電腦或裝置目前沒有可用的攝影機硬體，或相機已被其他程式佔用。<br><strong>下一步：</strong><br>1. 若使用桌上型電腦，請確認是否已連接外接視訊鏡頭。<br>2. 關閉 Zoom / Teams / LINE 等正在使用相機的軟體。<br>3. 或改用具備鏡頭的手機 / 平板開啟本系統。",
+                        true
+                    );
+                    return false;
+                }
+
+                hideCameraState();
+                modeGroup.style.display = "flex";
+                camerasLoaded = true;
+                cameraSelect.innerHTML = "";
+                devices.forEach((device, index) => {
+                    const option = document.createElement("option");
+                    option.value = device.id;
+                    option.text = device.label || `相機 ${index + 1}`;
+                    cameraSelect.appendChild(option);
+                });
+                const backCam = devices.find(d => d.label.toLowerCase().includes("back") || d.label.includes("後"));
+                if (backCam) cameraSelect.value = backCam.id;
+
+                return true;
+            } catch (err) {
+                modeGroup.style.display = "none";
+
+                if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+                    showCameraState(
+                        "error",
+                        "🚫 相機權限已被拒絕，請先提供權限",
+                        "原因：瀏覽器已封鎖本網站使用相機，因此無法進行 QR Code 掃描。<br><strong>下一步請依序操作：</strong><br>1. 點擊瀏覽器網址列左側的<strong>「鎖頭 / 設定」圖示</strong>。<br>2. 將<strong>「相機」</strong>權限改為<strong>「允許」</strong>。<br>3. 點擊下方「重新檢查相機權限」或重新整理頁面。",
+                        true
+                    );
+                } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
+                    showCameraState(
+                        "error",
+                        "📷 找不到相機裝置（無相機環境）",
+                        "原因：系統偵測不到任何攝影機硬體。<br><strong>下一步：</strong>請確認裝置是否具備相機（或已插妥外接鏡頭），再點擊下方按鈕重新偵測。",
+                        true
+                    );
+                } else if (err.name === "NotReadableError" || err.name === "TrackStartError") {
+                    showCameraState(
+                        "error",
+                        "⚠️ 相機正被其他應用程式佔用",
+                        "原因：其他網頁或視訊軟體正在使用鏡頭，導致瀏覽器無法開啟。<br><strong>下一步：</strong>請先關閉其他使用相機的程式，再點擊下方按鈕重試。",
+                        true
+                    );
+                } else {
+                    showCameraState(
+                        "error",
+                        "❌ 無法啟動相機",
+                        `錯誤原因：${err.message || err.name || "未知相機錯誤"}<br><strong>下一步：</strong>請確認瀏覽器相機權限已開啟，或改用手機瀏覽器操作。`,
+                        true
+                    );
+                }
+                return false;
+            }
         }
 
-        ["mousemove", "mousedown", "keydown", "touchstart", "scroll", "click"].forEach(evt => {
-            document.addEventListener(evt, resetIdleTimer, { passive: true });
-        });
-
-        setInterval(updateCountdownDisplay, 1000);
-
+        // --- 掃描器邏輯 ---
         let currentMode = null;
         let isProcessing = false;
         let isScanning = false;
@@ -166,7 +321,7 @@
             }
         }
 
-        function openScanner(mode) {
+        async function openScanner(mode) {
             resetIdleTimer();
             const scannerSection = document.getElementById("scanner-section");
             const resultDiv = document.getElementById("result");
@@ -174,52 +329,26 @@
             updateModeUI(mode);
             isProcessing = false;
 
+            if (!camerasLoaded) {
+                const ok = await checkAndRequestCameraPermission();
+                if (!ok) {
+                    currentMode = null;
+                    return;
+                }
+                updateModeUI(mode);
+            }
+
             scannerSection.style.display = "block";
             resultDiv.style.display = "block";
             resultDiv.style.color = "#333";
-            resultDiv.innerText = isScanning ? "請對準 QR Code 進行掃描..." : "相機準備中...";
+            resultDiv.innerText = isScanning ? "請對準 QR Code 進行掃描..." : "相機啟動中...";
 
             cameraStopPromise.then(() => {
                 if (!currentMode) return;
                 if (!isScanning) {
-                    initOrStartCamera();
+                    startCamera(cameraSelect.value);
                 }
             });
-        }
-
-        function initOrStartCamera() {
-            const resultDiv = document.getElementById("result");
-
-            if (!camerasLoaded) {
-                resultDiv.style.color = "#333";
-                resultDiv.innerText = "正在請求相機權限...";
-
-                Html5Qrcode.getCameras().then(devices => {
-                    if (devices && devices.length) {
-                        camerasLoaded = true;
-                        cameraSelect.innerHTML = "";
-                        devices.forEach((device, index) => {
-                            const option = document.createElement("option");
-                            option.value = device.id;
-                            option.text = device.label || `相機 ${index + 1}`;
-                            cameraSelect.appendChild(option);
-                        });
-
-                        const backCam = devices.find(d => d.label.toLowerCase().includes("back") || d.label.includes("後"));
-                        if (backCam) cameraSelect.value = backCam.id;
-
-                        startCamera(cameraSelect.value);
-                    } else {
-                        resultDiv.style.color = "red";
-                        resultDiv.innerText = "偵測不到可用的相機裝置。";
-                    }
-                }).catch(err => {
-                    resultDiv.style.color = "red";
-                    resultDiv.innerText = "無法取得相機清單，請確認瀏覽器相機權限。";
-                });
-            } else if (!isScanning) {
-                startCamera(cameraSelect.value);
-            }
         }
 
         function startCamera(cameraId) {
@@ -237,10 +366,14 @@
                 })
                 .catch(err => {
                     isScanning = false;
-                    const resultDiv = document.getElementById("result");
-                    resultDiv.style.color = "red";
-                    resultDiv.innerText = "相機啟動失敗，請確認瀏覽器相機權限。";
-                    console.error(err);
+                    closeScanner(false);
+                    modeGroup.style.display = "none";
+                    showCameraState(
+                        "error",
+                        "❌ 相機啟動失敗，請先提供權限或檢查硬體",
+                        `原因：${err.message || err}<br><strong>下一步：</strong>請確認網址列相機權限已設為「允許」，並確認設備有連接相機後點擊重新檢查。`,
+                        true
+                    );
                 });
         }
 
@@ -330,6 +463,10 @@
                         }
                     }, 3500);
                 });
+        }
+
+        if (currentUser) {
+            checkAndRequestCameraPermission();
         }
     </script>
 </body>
