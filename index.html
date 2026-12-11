@@ -7,22 +7,27 @@
     <style>
         body { font-family: sans-serif; background-color: #f0f2f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 15px; box-sizing: border-box; }
         .login-card { background: white; padding: 28px 25px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); width: 100%; max-width: 380px; }
-        h2 { text-align: center; color: #333; margin-top: 0; margin-bottom: 18px; }
+        h2 { text-align: center; color: #333; margin-top: 0; margin-bottom: 14px; }
+        .notice-banner { display: none; padding: 10px 12px; border-radius: 8px; font-size: 14px; font-weight: bold; margin-bottom: 16px; line-height: 1.4; text-align: center; }
+        .notice-warn { background-color: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
+        .notice-info { background-color: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
         .tab-group { display: flex; border-bottom: 2px solid #e9ecef; margin-bottom: 20px; }
         .tab-btn { flex: 1; padding: 10px; background: none; border: none; font-size: 16px; font-weight: bold; color: #6c757d; cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -2px; }
         .tab-btn.active { color: #0056b3; border-bottom-color: #0056b3; }
         .form-group { margin-bottom: 15px; }
         label { display: block; margin-bottom: 6px; font-weight: bold; color: #555; font-size: 14px; }
-        input, select { width: 100%; padding: 11px 12px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; box-sizing: border-box; background: white; }
+        input[type="text"], input[type="password"], select { width: 100%; padding: 11px 12px; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; box-sizing: border-box; background: white; }
         input:focus, select:focus { border-color: #0056b3; outline: none; }
         .submit-btn { width: 100%; padding: 12px; background-color: #0056b3; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 6px; }
         .submit-btn:disabled { background-color: #99bce0; cursor: not-allowed; }
-        #msg { margin-top: 15px; text-align: center; font-size: 14px; font-weight: bold; min-height: 20px; line-height: 1.4; }
+        #msg { margin-top: 15px; text-align: center; font-size: 14px; font-weight: bold; min-height: 20px; line-height: 1.5; }
     </style>
 </head>
 <body>
     <div class="login-card">
         <h2>設備管理系統</h2>
+
+        <div id="redirect-notice" class="notice-banner"></div>
 
         <div class="tab-group">
             <button type="button" id="tab-login" class="tab-btn active" onclick="switchTab('login')">登入帳號</button>
@@ -69,9 +74,8 @@
 
     <script>
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
-        const IDLE_LIMIT_MS = 120000;
 
-        async function fetchWithRetry(url, retries = 2, timeoutMs = 12000) {
+        async function fetchWithRetry(url, retries = 1, timeoutMs = 6000) {
             for (let attempt = 0; attempt <= retries; attempt++) {
                 const controller = new AbortController();
                 const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -96,29 +100,57 @@
                     clearTimeout(timer);
                     if (attempt === retries) {
                         if (err.name === "AbortError") {
-                            throw new Error("伺服器回應逾時，請確認網路訊號後重試。");
+                            throw new Error("伺服器回應逾時，請確認網路後再試一次。");
                         }
                         throw err;
                     }
-                    await new Promise(resolve => setTimeout(resolve, 800));
+                    await new Promise(resolve => setTimeout(resolve, 400));
                 }
             }
         }
 
-        if (window.location.search.includes("timeout=1")) {
-            const msg = document.getElementById("msg");
-            msg.style.color = "#d97706";
-            msg.innerText = "閒置超過 120 秒未操作，系統已自動登出。";
-            window.history.replaceState({}, document.title, window.location.pathname);
+        // 清除任何殘留的舊登入資訊
+        localStorage.removeItem("eq_user");
+        localStorage.removeItem("eq_last_active");
+        sessionStorage.removeItem("eq_nav_auth");
+
+        // 解析網址參數（跳轉原因與原本要去的目標頁面）
+        const params = new URLSearchParams(window.location.search);
+        const reason = params.get("reason");
+        const rawRedirect = params.get("redirect") || "";
+        const allowedPages = ["scan.html", "list.html"];
+        const targetPage = allowedPages.includes(rawRedirect) ? rawRedirect : "scan.html";
+
+        const noticeBox = document.getElementById("redirect-notice");
+        function showNotice(text, type = "warn") {
+            noticeBox.className = `notice-banner ${type === "info" ? "notice-info" : "notice-warn"}`;
+            noticeBox.innerText = text;
+            noticeBox.style.display = "block";
         }
 
-        const existingUser = localStorage.getItem("eq_user");
-        const lastActive = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
-        if (existingUser && (Date.now() - lastActive < IDLE_LIMIT_MS)) {
-            window.location.href = "scan.html";
-        } else {
-            localStorage.removeItem("eq_user");
-            localStorage.removeItem("eq_last_active");
+        if (reason === "timeout" || params.get("timeout") === "1") {
+            showNotice("⏱️ 閒置超過 120 秒未操作，系統已自動登出。", "warn");
+        } else if (reason === "expired") {
+            showNotice("🔄 登入已過期（頁面已重新整理），請重新登入。", "warn");
+        } else if (reason === "need_login") {
+            showNotice("🔒 請先登入後再進入系統頁面。", "info");
+        } else if (reason === "logout") {
+            showNotice("✅ 您已安全登出系統。", "info");
+        }
+
+        // 檢查是否上次登入驗證途中被重新整理中斷
+        const pendingUserId = sessionStorage.getItem("eq_pending_login_id");
+        if (pendingUserId) {
+            document.getElementById("user_id").value = pendingUserId;
+            sessionStorage.removeItem("eq_pending_login_id");
+            showNotice("⚠️ 上次登入驗證未完成（頁面已中斷或重新整理），已為您保留帳號，請重新輸入密碼登入。", "warn");
+        }
+
+        if (window.location.search) {
+            const cleanUrl = rawRedirect && allowedPages.includes(rawRedirect)
+                ? `${window.location.pathname}?redirect=${encodeURIComponent(rawRedirect)}`
+                : window.location.pathname;
+            window.history.replaceState({}, document.title, cleanUrl);
         }
 
         function switchTab(tab) {
@@ -150,23 +182,32 @@
             const btn = document.getElementById("login-btn");
             const msg = document.getElementById("msg");
 
+            sessionStorage.setItem("eq_pending_login_id", userId);
+
             btn.disabled = true;
-            btn.innerText = "驗證中...";
+            btn.innerText = "快速驗證中...";
             msg.style.color = "#0056b3";
-            msg.innerText = "正在連線驗證帳號...";
+            msg.innerText = "正在驗證帳號密碼...";
 
             const url = `${API_URL}?action=login&user_id=${encodeURIComponent(userId)}&password=${encodeURIComponent(password)}`;
 
-            fetchWithRetry(url)
+            fetchWithRetry(url, 1, 6000)
                 .then(data => {
+                    sessionStorage.removeItem("eq_pending_login_id");
                     if (data.status === "success") {
-                        localStorage.setItem("eq_user", JSON.stringify(data.user));
-                        localStorage.setItem("eq_last_active", String(Date.now()));
-                        msg.style.color = "green";
-                        msg.innerText = `歡迎，${data.user.name}！正在進入掃描器...`;
+                        // 僅供跳頁當下讀取一次，目標頁載入後會立刻轉入純記憶體並刪除
+                        sessionStorage.setItem("eq_nav_auth", JSON.stringify({
+                            user: data.user,
+                            lastActive: Date.now()
+                        }));
+
+                        msg.style.color = "#15803d";
+                        const destName = targetPage === "list.html" ? "借還清單" : "掃描器";
+                        msg.innerText = `✅ 登入成功！歡迎，${data.user.name}，正在前往${destName}...`;
+
                         setTimeout(() => {
-                            window.location.href = "scan.html";
-                        }, 300);
+                            window.location.href = targetPage;
+                        }, 1100);
                     } else {
                         msg.style.color = "red";
                         msg.innerText = data.message;
@@ -175,8 +216,9 @@
                     }
                 })
                 .catch(err => {
+                    sessionStorage.removeItem("eq_pending_login_id");
                     msg.style.color = "red";
-                    msg.innerText = `連線失敗：${err.message || "請檢查網路或 GAS 部署狀態。"}`;
+                    msg.innerText = `連線失敗（帳號已保留）：${err.message || "請檢查網路狀態。"}`;
                     btn.disabled = false;
                     btn.innerText = "登入系統";
                 });
@@ -204,7 +246,7 @@
 
             const url = `${API_URL}?action=register&user_id=${encodeURIComponent(userId)}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}&password=${encodeURIComponent(password)}`;
 
-            fetchWithRetry(url, 1)
+            fetchWithRetry(url, 1, 8000)
                 .then(data => {
                     btn.disabled = false;
                     btn.innerText = "建立帳號";
@@ -213,8 +255,8 @@
                         document.getElementById("register-form").reset();
                         switchTab("login");
                         document.getElementById("user_id").value = userId;
-                        msg.style.color = "green";
-                        msg.innerText = data.message;
+                        msg.style.color = "#15803d";
+                        msg.innerText = `✅ ${data.message}`;
                     } else {
                         msg.style.color = "red";
                         msg.innerText = data.message;
