@@ -7,11 +7,13 @@
     <style>
         body { font-family: sans-serif; background-color: #f8f9fa; padding: 15px; margin: 0; }
         .container { max-width: 700px; margin: 0 auto; }
-        .header-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; gap: 10px; }
+        .header-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; gap: 8px; flex-wrap: wrap; }
         .header-actions { display: flex; gap: 8px; }
-        .back-btn { padding: 10px 16px; background-color: #0056b3; color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: bold; cursor: pointer; }
-        .refresh-btn { padding: 10px 14px; background-color: #6c757d; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
-        .countdown-badge { font-size: 13px; color: #d97706; font-weight: bold; background: white; padding: 8px 12px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+        .back-btn { padding: 9px 14px; background-color: #0056b3; color: white; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; }
+        .refresh-btn { padding: 9px 12px; background-color: #6c757d; color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; }
+        .header-right { display: flex; align-items: center; gap: 8px; }
+        .countdown-badge { font-size: 13px; color: #d97706; font-weight: bold; background: white; padding: 8px 10px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+        .logout-btn { background: #dc3545; color: white; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: bold; white-space: nowrap; }
         h2 { margin: 0 0 12px 0; color: #333; font-size: 20px; }
         .section-divider { margin-top: 28px; padding-top: 20px; border-top: 2px solid #dee2e6; }
         
@@ -45,10 +47,13 @@
     <div class="container">
         <div class="header-bar">
             <div class="header-actions">
-                <button class="back-btn" onclick="window.location.href='scan.html'">返回掃描器</button>
+                <button class="back-btn" onclick="navigateTo('scan.html')">返回掃描器</button>
                 <button class="refresh-btn" onclick="loadList()">重新整理</button>
             </div>
-            <span id="countdown-display" class="countdown-badge">120 秒後自動登出</span>
+            <div class="header-right">
+                <span id="countdown-display" class="countdown-badge">120 秒後自動登出</span>
+                <button class="logout-btn" onclick="logout('logout')">登出</button>
+            </div>
         </div>
 
         <h2 id="current-title">資料載入中...</h2>
@@ -91,7 +96,67 @@
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
         const IDLE_LIMIT_MS = 120000;
 
-        async function fetchWithRetry(url, retries = 2, timeoutMs = 15000) {
+        // --- 純記憶體登入狀態管理（重新整理或關閉分頁即清空記憶體並要求重登） ---
+        let memoryAuth = null;
+
+        (function initAuth() {
+            const navRaw = sessionStorage.getItem("eq_nav_auth");
+            sessionStorage.removeItem("eq_nav_auth");
+
+            if (navRaw) {
+                try {
+                    const parsed = JSON.parse(navRaw);
+                    if (Date.now() - parsed.lastActive > IDLE_LIMIT_MS) {
+                        window.location.href = "index.html?reason=timeout";
+                        return;
+                    }
+                    memoryAuth = parsed;
+                    return;
+                } catch (e) {}
+            }
+
+            const navEntries = performance.getEntriesByType("navigation");
+            const isReload = navEntries.length > 0 && navEntries[0].type === "reload";
+            const reason = isReload ? "expired" : "need_login";
+            window.location.href = `index.html?reason=${reason}&redirect=list.html`;
+        })();
+
+        const currentUser = memoryAuth ? memoryAuth.user : null;
+        let allItems = [];
+
+        function navigateTo(page) {
+            if (!memoryAuth) {
+                window.location.href = `index.html?reason=need_login&redirect=${encodeURIComponent(page)}`;
+                return;
+            }
+            sessionStorage.setItem("eq_nav_auth", JSON.stringify(memoryAuth));
+            window.location.href = page;
+        }
+
+        function logout(reason = "logout") {
+            memoryAuth = null;
+            sessionStorage.removeItem("eq_nav_auth");
+            window.location.href = `index.html?reason=${encodeURIComponent(reason)}`;
+        }
+
+        function updateCountdownDisplay() {
+            if (!memoryAuth) return;
+            const remainMs = IDLE_LIMIT_MS - (Date.now() - memoryAuth.lastActive);
+            if (remainMs <= 0) {
+                logout("timeout");
+                return;
+            }
+            const remainSec = Math.ceil(remainMs / 1000);
+            document.getElementById("countdown-display").innerText = `${remainSec} 秒後自動登出`;
+        }
+
+        function resetIdleTimer() {
+            if (!memoryAuth) return;
+            memoryAuth.lastActive = Date.now();
+            updateCountdownDisplay();
+        }
+
+        async function fetchWithRetry(url, retries = 2, timeoutMs = 12000) {
             for (let attempt = 0; attempt <= retries; attempt++) {
                 const controller = new AbortController();
                 const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -120,66 +185,32 @@
                         }
                         throw err;
                     }
-                    await new Promise(resolve => setTimeout(resolve, 800));
+                    await new Promise(resolve => setTimeout(resolve, 600));
                 }
             }
         }
 
-        const userStr = localStorage.getItem("eq_user");
-        if (!userStr) {
-            window.location.href = "index.html";
-        }
-        const currentUser = JSON.parse(userStr);
-        let allItems = [];
-
-        function logout(isTimeout) {
-            localStorage.removeItem("eq_user");
-            localStorage.removeItem("eq_last_active");
-            window.location.href = isTimeout ? "index.html?timeout=1" : "index.html";
-        }
-
-        function updateCountdownDisplay() {
-            const last = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
-            const remainMs = IDLE_LIMIT_MS - (Date.now() - last);
-            if (remainMs <= 0) {
-                logout(true);
-                return;
-            }
-            const remainSec = Math.ceil(remainMs / 1000);
-            document.getElementById("countdown-display").innerText = `${remainSec} 秒後自動登出`;
-        }
-
-        function resetIdleTimer() {
-            localStorage.setItem("eq_last_active", String(Date.now()));
-            updateCountdownDisplay();
-        }
-
-        const initLastActive = parseInt(localStorage.getItem("eq_last_active") || "0", 10);
-        if (initLastActive && (Date.now() - initLastActive > IDLE_LIMIT_MS)) {
-            logout(true);
-        } else {
+        if (currentUser) {
             resetIdleTimer();
+            ["mousemove", "mousedown", "keydown", "touchstart", "scroll", "click"].forEach(evt => {
+                document.addEventListener(evt, resetIdleTimer, { passive: true });
+            });
+            setInterval(updateCountdownDisplay, 1000);
+
+            if (currentUser.role === "admin") {
+                document.getElementById("current-title").innerText = "所有設備狀態總覽（管理員權限）";
+                document.getElementById("admin-summary").style.display = "flex";
+                document.getElementById("admin-filters").style.display = "flex";
+                document.getElementById("admin-my-borrowed-section").style.display = "block";
+                document.getElementById("admin-my-borrowed-title").innerText = `${currentUser.name} 目前借用的設備`;
+            } else {
+                document.getElementById("current-title").innerText = `${currentUser.name} 目前借用的設備`;
+            }
+            document.getElementById("returned-title").innerText = `${currentUser.name} 已歸還的設備`;
         }
-
-        ["mousemove", "mousedown", "keydown", "touchstart", "scroll", "click"].forEach(evt => {
-            document.addEventListener(evt, resetIdleTimer, { passive: true });
-        });
-
-        setInterval(updateCountdownDisplay, 1000);
-
-        if (currentUser.role === "admin") {
-            document.getElementById("current-title").innerText = "所有設備狀態總覽（管理員權限）";
-            document.getElementById("admin-summary").style.display = "flex";
-            document.getElementById("admin-filters").style.display = "flex";
-            document.getElementById("admin-my-borrowed-section").style.display = "block";
-            document.getElementById("admin-my-borrowed-title").innerText = `${currentUser.name} 目前借用的設備`;
-        } else {
-            document.getElementById("current-title").innerText = `${currentUser.name} 目前借用的設備`;
-        }
-        document.getElementById("returned-title").innerText = `${currentUser.name} 已歸還的設備`;
 
         function updateAdminSummary(items) {
-            if (currentUser.role !== "admin") return;
+            if (!currentUser || currentUser.role !== "admin") return;
             const availableCount = items.filter(item => item.status === "可借用").length;
             const borrowedCount = items.filter(item => item.status === "借出中").length;
             const totalCount = items.length;
@@ -190,6 +221,7 @@
         }
 
         function loadList() {
+            if (!currentUser) return;
             resetIdleTimer();
             const currentContainer = document.getElementById("current-list-container");
             const adminMyContainer = document.getElementById("admin-my-borrowed-container");
@@ -326,7 +358,9 @@
             }).join("");
         }
 
-        loadList();
+        if (currentUser) {
+            loadList();
+        }
     </script>
 </body>
 </html>
