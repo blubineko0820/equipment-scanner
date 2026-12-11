@@ -56,7 +56,7 @@
             </div>
             <div class="form-group">
                 <label for="reg_name">姓名</label>
-                <input type="text" id="reg_name" placeholder="請輸入您的姓名" required>
+                <input type="text" id="reg_name" placeholder="請輸入姓名" required>
             </div>
             <div class="form-group">
                 <label for="reg_user_id">帳號（教職員編號 / 學號）</label>
@@ -64,7 +64,7 @@
             </div>
             <div class="form-group">
                 <label for="reg_password">設定密碼</label>
-                <input type="password" id="reg_password" placeholder="請設定登入密碼" required>
+                <input type="password" id="reg_password" placeholder="請設定密碼" required>
             </div>
             <button type="submit" id="reg-btn" class="submit-btn">建立帳號</button>
         </form>
@@ -74,6 +74,7 @@
 
     <script>
         const API_URL = "https://script.google.com/macros/s/AKfycby6LScaklLoa5lIhOucKWLZfY5S_6EPL7SH4wnwQ1HFssyZigvIvkcdBzaJ8UUoH2k-/exec";
+        const IDLE_LIMIT_MS = 120000;
 
         async function fetchWithRetry(url, retries = 1, timeoutMs = 6000) {
             for (let attempt = 0; attempt <= retries; attempt++) {
@@ -109,17 +110,37 @@
             }
         }
 
-        // 清除任何殘留的舊登入資訊
+        // 清除舊版 localStorage 殘留
         localStorage.removeItem("eq_user");
         localStorage.removeItem("eq_last_active");
-        sessionStorage.removeItem("eq_nav_auth");
 
-        // 解析網址參數（跳轉原因與原本要去的目標頁面）
         const params = new URLSearchParams(window.location.search);
         const reason = params.get("reason");
         const rawRedirect = params.get("redirect") || "";
         const allowedPages = ["scan.html", "list.html"];
         const targetPage = allowedPages.includes(rawRedirect) ? rawRedirect : "scan.html";
+
+        // 檢查是否已經登入（若已登入且非重新整理，直接導回掃描頁）
+        const navEntries = performance.getEntriesByType("navigation");
+        const isReload = navEntries.length > 0 && navEntries[0].type === "reload";
+
+        if (isReload) {
+            sessionStorage.removeItem("eq_session_auth");
+        } else {
+            const sessionRaw = sessionStorage.getItem("eq_session_auth");
+            if (sessionRaw) {
+                try {
+                    const parsed = JSON.parse(sessionRaw);
+                    if (parsed && parsed.user && (Date.now() - parsed.lastActive < IDLE_LIMIT_MS)) {
+                        window.location.href = targetPage;
+                    } else {
+                        sessionStorage.removeItem("eq_session_auth");
+                    }
+                } catch (e) {
+                    sessionStorage.removeItem("eq_session_auth");
+                }
+            }
+        }
 
         const noticeBox = document.getElementById("redirect-notice");
         function showNotice(text, type = "warn") {
@@ -129,13 +150,13 @@
         }
 
         if (reason === "timeout" || params.get("timeout") === "1") {
-            showNotice("⏱️ 閒置超過 120 秒未操作，系統已自動登出。", "warn");
+            showNotice("閒置超過 120 秒未操作，系統已自動登出。", "warn");
         } else if (reason === "expired") {
-            showNotice("🔄 登入已過期（頁面已重新整理），請重新登入。", "warn");
+            showNotice("登入已過期，請重新登入。", "warn");
         } else if (reason === "need_login") {
-            showNotice("🔒 請先登入後再進入系統頁面。", "info");
+            showNotice("請先登入。", "info");
         } else if (reason === "logout") {
-            showNotice("✅ 您已安全登出系統。", "info");
+            showNotice("您已登出。", "info");
         }
 
         // 檢查是否上次登入驗證途中被重新整理中斷
@@ -143,7 +164,7 @@
         if (pendingUserId) {
             document.getElementById("user_id").value = pendingUserId;
             sessionStorage.removeItem("eq_pending_login_id");
-            showNotice("⚠️ 上次登入驗證未完成（頁面已中斷或重新整理），已為您保留帳號，請重新輸入密碼登入。", "warn");
+            showNotice("登入已中斷，帳號已保留，請重新輸入密碼。", "warn");
         }
 
         if (window.location.search) {
@@ -185,9 +206,8 @@
             sessionStorage.setItem("eq_pending_login_id", userId);
 
             btn.disabled = true;
-            btn.innerText = "快速驗證中...";
-            msg.style.color = "#0056b3";
-            msg.innerText = "正在驗證帳號密碼...";
+            btn.innerText = "驗證中，請稍候…";
+            msg.innerText = "";
 
             const url = `${API_URL}?action=login&user_id=${encodeURIComponent(userId)}&password=${encodeURIComponent(password)}`;
 
@@ -195,19 +215,18 @@
                 .then(data => {
                     sessionStorage.removeItem("eq_pending_login_id");
                     if (data.status === "success") {
-                        // 僅供跳頁當下讀取一次，目標頁載入後會立刻轉入純記憶體並刪除
-                        sessionStorage.setItem("eq_nav_auth", JSON.stringify({
+                        sessionStorage.setItem("eq_session_auth", JSON.stringify({
                             user: data.user,
                             lastActive: Date.now()
                         }));
 
                         msg.style.color = "#15803d";
-                        const destName = targetPage === "list.html" ? "借還清單" : "掃描器";
-                        msg.innerText = `✅ 登入成功！歡迎，${data.user.name}，正在前往${destName}...`;
+                        const destName = targetPage === "list.html" ? "借還清單" : "掃描頁";
+                        msg.innerText = `登入成功！歡迎，${data.user.name}，正在前往${destName}…`;
 
                         setTimeout(() => {
                             window.location.href = targetPage;
-                        }, 1100);
+                        }, 1000);
                     } else {
                         msg.style.color = "red";
                         msg.innerText = data.message;
@@ -218,7 +237,7 @@
                 .catch(err => {
                     sessionStorage.removeItem("eq_pending_login_id");
                     msg.style.color = "red";
-                    msg.innerText = `連線失敗（帳號已保留）：${err.message || "請檢查網路狀態。"}`;
+                    msg.innerText = `連線失敗：${err.message || "請檢查網路狀態。"}`;
                     btn.disabled = false;
                     btn.innerText = "登入系統";
                 });
@@ -240,9 +259,8 @@
             }
 
             btn.disabled = true;
-            btn.innerText = "建立中...";
-            msg.style.color = "#0056b3";
-            msg.innerText = "正在同步資料至系統...";
+            btn.innerText = "建立中，請稍候…";
+            msg.innerText = "";
 
             const url = `${API_URL}?action=register&user_id=${encodeURIComponent(userId)}&name=${encodeURIComponent(name)}&role=${encodeURIComponent(role)}&password=${encodeURIComponent(password)}`;
 
@@ -256,7 +274,7 @@
                         switchTab("login");
                         document.getElementById("user_id").value = userId;
                         msg.style.color = "#15803d";
-                        msg.innerText = `✅ ${data.message}`;
+                        msg.innerText = data.message;
                     } else {
                         msg.style.color = "red";
                         msg.innerText = data.message;
