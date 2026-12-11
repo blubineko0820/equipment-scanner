@@ -17,18 +17,38 @@
         h2 { margin: 0 0 12px 0; color: #333; font-size: 20px; }
         .section-divider { margin-top: 28px; padding-top: 20px; border-top: 2px solid #dee2e6; }
         
-        .summary-grid { display: none; gap: 10px; margin-bottom: 15px; }
-        .stat-card { flex: 1; background: white; padding: 14px 8px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); text-align: center; }
+        /* 可直接點擊的數字統計卡片 */
+        .summary-grid { display: none; gap: 10px; margin-bottom: 16px; }
+        .stat-card {
+            flex: 1;
+            background: white;
+            padding: 14px 8px;
+            border-radius: 10px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+            text-align: center;
+            cursor: pointer;
+            border: 2px solid transparent;
+            transition: all 0.15s ease;
+            user-select: none;
+        }
+        .stat-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.12);
+        }
+        .stat-card:active {
+            transform: translateY(0);
+        }
         .stat-label { display: block; font-size: 14px; font-weight: bold; margin-bottom: 6px; }
         .stat-num { display: block; font-size: 28px; font-weight: bold; line-height: 1.1; }
         
         .stat-available { color: #198754; }
-        .stat-borrowed { color: #dc3545; }
-        .stat-total { color: #0056b3; }
+        .stat-available.active { border-color: #198754; background-color: #f0fdf4; }
 
-        .filter-group { display: none; gap: 8px; margin-bottom: 15px; }
-        .filter-btn { padding: 8px 14px; border: 1px solid #ccc; background: white; border-radius: 6px; cursor: pointer; font-size: 14px; }
-        .filter-btn.active { background-color: #343a40; color: white; border-color: #343a40; }
+        .stat-borrowed { color: #dc3545; }
+        .stat-borrowed.active { border-color: #dc3545; background-color: #fef2f2; }
+
+        .stat-total { color: #0056b3; }
+        .stat-total.active { border-color: #0056b3; background-color: #eff6ff; }
 
         .card { background: white; padding: 14px 16px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 10px; border-left: 5px solid #28a745; }
         .card.borrowed { border-left-color: #dc3545; }
@@ -58,25 +78,20 @@
 
         <h2 id="current-title">資料載入中...</h2>
 
+        <!-- 直接點擊數字卡片即可切換篩選 -->
         <div id="admin-summary" class="summary-grid">
-            <div class="stat-card stat-available">
+            <div id="card-available" class="stat-card stat-available" onclick="filterItems('可借用', this)">
                 <span class="stat-label">可借用</span>
                 <span class="stat-num" id="count-available">0</span>
             </div>
-            <div class="stat-card stat-borrowed">
+            <div id="card-borrowed" class="stat-card stat-borrowed" onclick="filterItems('借出中', this)">
                 <span class="stat-label">借出中</span>
                 <span class="stat-num" id="count-borrowed">0</span>
             </div>
-            <div class="stat-card stat-total">
+            <div id="card-all" class="stat-card stat-total active" onclick="filterItems('all', this)">
                 <span class="stat-label">所有設備</span>
                 <span class="stat-num" id="count-total">0</span>
             </div>
-        </div>
-
-        <div id="admin-filters" class="filter-group">
-            <button class="filter-btn active" onclick="filterItems('all', this)">全部設備</button>
-            <button class="filter-btn" onclick="filterItems('可借用', this)">可借用</button>
-            <button class="filter-btn" onclick="filterItems('借出中', this)">借出中</button>
         </div>
 
         <div id="current-list-container"></div>
@@ -123,6 +138,7 @@
 
         const currentUser = memoryAuth ? memoryAuth.user : null;
         let allItems = [];
+        let currentFilter = "all";
 
         function navigateTo(page) {
             if (!memoryAuth) {
@@ -200,7 +216,6 @@
             if (currentUser.role === "admin") {
                 document.getElementById("current-title").innerText = "所有設備狀態總覽（管理員權限）";
                 document.getElementById("admin-summary").style.display = "flex";
-                document.getElementById("admin-filters").style.display = "flex";
                 document.getElementById("admin-my-borrowed-section").style.display = "block";
                 document.getElementById("admin-my-borrowed-title").innerText = `${currentUser.name} 目前借用的設備`;
             } else {
@@ -218,6 +233,15 @@
             document.getElementById("count-available").innerText = availableCount;
             document.getElementById("count-borrowed").innerText = borrowedCount;
             document.getElementById("count-total").innerText = totalCount;
+        }
+
+        function applyCurrentFilter() {
+            if (currentUser.role !== "admin" || currentFilter === "all") {
+                renderCurrentItems(allItems);
+            } else {
+                const filtered = allItems.filter(item => item.status === currentFilter);
+                renderCurrentItems(filtered);
+            }
         }
 
         function loadList() {
@@ -241,7 +265,7 @@
                     if (data.status === "success") {
                         allItems = data.items || [];
                         updateAdminSummary(allItems);
-                        renderCurrentItems(allItems);
+                        applyCurrentFilter();
 
                         if (currentUser.role === "admin") {
                             const myBorrowed = allItems.filter(
@@ -264,17 +288,14 @@
                 });
         }
 
-        function filterItems(statusType, btnElement) {
+        function filterItems(statusType, cardElement) {
             resetIdleTimer();
-            document.querySelectorAll(".filter-btn").forEach(btn => btn.classList.remove("active"));
-            btnElement.classList.add("active");
-
-            if (statusType === "all") {
-                renderCurrentItems(allItems);
-            } else {
-                const filtered = allItems.filter(item => item.status === statusType);
-                renderCurrentItems(filtered);
+            currentFilter = statusType;
+            document.querySelectorAll(".stat-card").forEach(card => card.classList.remove("active"));
+            if (cardElement) {
+                cardElement.classList.add("active");
             }
+            applyCurrentFilter();
         }
 
         function renderCurrentItems(items) {
